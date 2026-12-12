@@ -2,6 +2,7 @@ name: Covey Dev Kubernetes images
 on:
   push:
     branches: [feat/kubernetes-runner]
+    paths-ignore: ['**/*_test.go', 'docs/**', '.github/workflows/kubernetes-tests.yml', '.github/workflows/kubernetes-images.yml']
   workflow_dispatch:
 permissions:
   contents: read

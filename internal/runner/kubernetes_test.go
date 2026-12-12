@@ -104,11 +104,11 @@ func TestHomeChannelSync(t *testing.T) {
 		out.CloseWithError(e)
 	}()
 	q := homeRequest{Agent: id, Sync: &SyncHome{OrgID: n.OrgID, AgentID: id}}
-	go func() {
-		if err := exchangeHome(ctx, n, transport, "hello", q, recv, send); err != nil {
-			t.Errorf("channel: %v", err)
-		}
-	}()
+	// The in-process transport buffers this small transfer. Wait for the
+	// final frame before closing either end, even after the snapshot reply.
+	if err := exchangeHome(ctx, n, transport, "hello", q, recv, send); err != nil {
+		t.Fatal(err)
+	}
 	for {
 		m, e := control.Receive(ctx)
 		if e != nil {
@@ -121,8 +121,17 @@ func TestHomeChannelSync(t *testing.T) {
 		if e != nil || r.Err != "" || r.ManifestHash == "" || m.ID != "hello" {
 			t.Fatal(r, e)
 		}
-		if _, e = homestore.Load(ctx, n.Blobs, n.OrgID, r.ManifestHash); e != nil {
+		manifest, e := homestore.Load(ctx, n.Blobs, n.OrgID, r.ManifestHash)
+		if e != nil {
 			t.Fatal(e)
+		}
+		dest := t.TempDir()
+		if _, err := homestore.Materialize(ctx, n.Blobs, n.OrgID, dest, manifest); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(dest, "note"))
+		if err != nil || string(data) != "persistent" {
+			t.Fatal("restore mismatch", err)
 		}
 		break
 	}

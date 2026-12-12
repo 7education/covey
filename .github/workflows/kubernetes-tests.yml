@@ -1,0 +1,50 @@
+name: Covey runner tests
+on:
+  pull_request:
+    paths:
+      - internal/runner/**
+      - internal/db/**
+      - cmd/covey-runner/**
+      - .github/workflows/kubernetes-tests.yml
+permissions:
+  contents: read
+jobs:
+  runner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
+        env:
+          POSTGRES_USER: covey
+          POSTGRES_PASSWORD: covey
+          POSTGRES_DB: covey
+        ports: ['5433:5432']
+        options: --health-cmd "pg_isready -U covey" --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27'
+      - run: mkdir -p web/dist && touch web/dist/.placeholder
+      - run: go vet ./internal/runner ./cmd/covey-runner ./internal/db
+      - run: go test ./internal/runner ./cmd/covey-runner ./internal/db
+      - name: Check database migration and application roles
+        env:
+          PG: ${{ job.services.postgres.id }}
+          COVEY_MASTER_KEY: "0000000000000000000000000000000000000000000000000000000000000001"
+        run: |
+          docker exec -i "$PG" psql -v ON_ERROR_STOP=1 -U covey -d covey <<'SQL'
+          CREATE EXTENSION IF NOT EXISTS vector;
+          CREATE ROLE covey_owner LOGIN PASSWORD 'owner';
+          CREATE ROLE covey_app LOGIN PASSWORD 'runtime';
+          ALTER DATABASE covey OWNER TO covey_owner;
+          REVOKE ALL ON SCHEMA public FROM PUBLIC;
+          GRANT USAGE,CREATE ON SCHEMA public TO covey_owner;
+          GRANT USAGE ON SCHEMA public TO covey_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE covey_owner IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO covey_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE covey_owner IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO covey_app;
+          SQL
+          go build -o "$RUNNER_TEMP/covey" ./cmd/covey
+          COVEY_DATABASE_URL='postgres://covey_owner:owner@localhost:5433/covey?sslmode=disable' "$RUNNER_TEMP/covey" bootstrap
+          COVEY_DATABASE_URL='postgres://covey_app:runtime@localhost:5433/covey?sslmode=disable' "$RUNNER_TEMP/covey" migrate up
