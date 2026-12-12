@@ -196,11 +196,20 @@ export default function AgentPage({ me }: { me: Principal }) {
 
       {hiring && <HireDialog agent={a} onClose={() => setHiring(false)} />}
 
-      <CostBar agentId={a.id} budget={a.budget_usd} />
+      <CostBar
+        agentId={a.id}
+        budget={a.budget_usd}
+        period={a.budget_period}
+        spent={a.budget_spent_usd}
+        pausedUntil={a.budget_paused_until}
+      />
 
       <Performance agentId={a.id} />
 
-      <LintFindings agentId={a.id} />
+      <LintFindings
+        agentId={a.id}
+        excludeFile={tab === "einstellungen" && sp.get("sub") === "config" ? "HEARTBEAT.md" : undefined}
+      />
 
       <div className="flex gap-1 mb-4 mt-5" style={{ borderBottom: "0.5px solid var(--border)" }}>
         {(

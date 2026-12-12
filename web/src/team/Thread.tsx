@@ -113,8 +113,11 @@ export default function Thread({ agentId, me }: { agentId: string; me: Principal
     queryFn: () => inbox({ agent: agentId, status: "decided", sort: "newest", limit: 50 }),
     staleTime: 30_000,
   });
-  // controlling decides costs, nothing else (as in the inbox).
-  const sichtbar = (x: { type: string }) => x.type === "approval" || me.Role !== "controlling";
+  /* controlling decides costs, nothing else (as in the inbox). An open
+     question (#797) already stands in this conversation as the agent's
+     question; it is not shown a second time as a card. */
+  const sichtbar = (x: { type: string }) =>
+    x.type !== "question" && (x.type === "approval" || me.Role !== "controlling");
   /* A proposal drafted in this conversation (#491) stands in it as a card;
      it is not shown a second time among the open points and decisions. */
   const imVerlauf = new Set((thread.data?.entries ?? []).flatMap((e) => (e.proposal ? [e.proposal.id] : [])));
@@ -365,7 +368,9 @@ export default function Thread({ agentId, me }: { agentId: string; me: Principal
                     : agent.data.status === "sleeping"
                       ? t("conversation.asleep")
                       : aktuell
-                        ? t("conversation.workingOn", { title: aktuell.title })
+                        ? t("conversation.workingOn", {
+                            title: aktuell.redacted ? t("agent.backlog.redactedTitle") : aktuell.title,
+                          })
                         : t("conversation.working")
                 }
               />
@@ -414,7 +419,7 @@ export default function Thread({ agentId, me }: { agentId: string; me: Principal
                       }}
                     >
                       <span className={`tm-art z-${v.state}`}>{t(`status.${v.state}`, v.state)}</span>
-                      <span className="tm-hg-titel">{v.title}</span>
+                      <span className="tm-hg-titel">{v.redacted ? t("agent.backlog.redactedTitle") : v.title}</span>
                       <span className="tm-hg-unten">
                         {l?.step && <>{t(`team.schritt.${l.step}`, l.step)} · </>}
                         {t("team.quelle", { quelle: v.origin })}

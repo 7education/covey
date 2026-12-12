@@ -53,6 +53,10 @@ func (o *Orchestrator) SignsItems(ctx context.Context, orgID uuid.UUID, system s
 // would be a shell on the control plane's host, outside every sandbox, with
 // its environment and network (#698). Its place is the agent's sandbox,
 // which a workflow step does not reach yet.
+//
+// The compiled registry is asked on purpose, not the organisation's store: a
+// wasm plugin that declares it needs no credentials still runs inside its
+// module and reaches only the hosts it declares — nothing local about it.
 func (o *Orchestrator) ActAs(ctx context.Context, agent agents.Agent, system, action string, params json.RawMessage, pending string) (string, error) {
 	if d, ok := target.Describe(system); ok && d.NoCredentials {
 		_ = o.Obs.Record(ctx, agent.OrgID, agent.ID, nil, observability.KindGuardrail,
@@ -115,10 +119,16 @@ func (o *Orchestrator) ActAs(ctx context.Context, agent agents.Agent, system, ac
 	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	// The URL is the organisation's; the request is the control plane's (#692).
+	cctx, err = orgURLContext(cctx, cred.BaseURL)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", subject, err)
+	}
 	if o.ReqLog != nil {
 		cctx = reqlog.WithSink(cctx, o.ReqLog.Sink(&agent.OrgID, &agent.ID, nil))
 	}
-	_, err = sys.Execute(cctx, action, params, target.Credential{BaseURL: cred.BaseURL, Token: cred.Token, CA: cred.CA})
+	cctx = target.WithActor(cctx, target.Actor{Slug: cred.ActorSlug, Name: cred.ActorName, Org: cred.ActorOrg})
+	_, err = sys.Execute(cctx, action, params, target.Credential{BaseURL: cred.BaseURL, Token: cred.Token, CA: cred.CA, Login: cred.Login})
 	record := map[string]any{"action": subject, "via": "workflow", "ok": err == nil}
 	if err != nil {
 		record["error"] = err.Error()

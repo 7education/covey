@@ -77,6 +77,14 @@ export type Agent = {
   custom: Record<string, string>;
   killed: boolean;
   budget_usd: number;
+  // What budget_usd is measured against: the whole history or the calendar
+  // month (#781).
+  budget_period: "lifetime" | "month";
+  // Set while a monthly cap holds the agent: when it resumes by itself.
+  budget_paused_until?: string;
+  // The spend in the current period of budget_usd. Only on the single-agent
+  // view, and only with a cap.
+  budget_spent_usd?: number;
   // The first day of work. Without it the agent is a draft: created,
   // configurable, but not dispatched — no heartbeat, no live
   // webhook, no sandbox, no cost (spec/20).
@@ -135,6 +143,13 @@ export const isColleague = (a: Agent) => !isDraft(a) && a.status !== "applicant"
 /** Hire — the one way out of the draft, and a human takes it. */
 export const hireAgent = (id: string) => post<Agent>(`/agents/${id}/hire`);
 
+/** One id's outcome of a batch hire (#792). A draft whose accesses would not
+ *  work is refused with the names of the missing secrets. */
+export type ApplicationResult = { id: string; ok: boolean; error?: string; missing_secrets?: string[]; agent?: Agent };
+/** Hires several drafts through the single route's path; partial success. */
+export const hireApplications = (ids: string[]) =>
+  post<{ results: ApplicationResult[]; hired: number; failed: number }>("/applications/hire", { ids });
+
 export type Task = {
   id: string;
   agent_id: string;
@@ -160,6 +175,9 @@ export type Task = {
   // nothing — that is not $0.00, but "not run yet".
   cost_usd?: number;
   cost_entries?: number;
+  // The task came from a conversation the reader is not in (spec/28): its
+  // title, body, result and error are withheld; state, origin and times stay.
+  redacted?: boolean;
 };
 
 export type Stage = {
@@ -269,6 +287,8 @@ export type Hintergrundvorgang = {
   origin: string;
   created_at: string;
   updated_at: string;
+  // Opened in a conversation the reader is not in: the title is withheld.
+  redacted?: boolean;
 };
 
 /** One agent's thread as a person's list shows it (#378, #385): how much
@@ -447,6 +467,9 @@ export type HeartbeatStatus = {
   every_seconds?: number;
   daily_at?: string;
   only_if?: string;
+  window?: string; // nur-zwischen: "HH:MM-HH:MM", may wrap midnight
+  window_zone?: string; // IANA zone of the window; empty = server time
+  in_window: boolean; // true when there is no window, too
   source?: string; // "config" (HEARTBEAT.md) | "system" (platform default, e.g. wiki upkeep)
   last_fired_at: string;
   next_run: string;
@@ -550,11 +573,11 @@ export type VoiceCorrection = {
   created_at: string;
 };
 
-// A row of the inbox: an approval or an open item. The header is the same for
-// both, so that sorting and paging can happen server-side; what is specific
-// to the kind hangs unchanged below it.
+// A row of the inbox: an approval, an agent's open question (#797) or an open
+// item. The header is the same for all, so that sorting and paging can happen
+// server-side; what is specific to the kind hangs unchanged below it.
 export type InboxEntry = {
-  type: "approval" | "proposal" | "finding" | "issue";
+  type: "approval" | "question" | "proposal" | "finding" | "issue" | "tool_request";
   id: string;
   agent_id: string;
   agent_slug: string;
@@ -567,6 +590,16 @@ export type InboxEntry = {
   decided_at?: string;
   approval?: Approval;
   item?: ImprovementItem;
+  question?: InboxQuestion;
+};
+
+/** An agent's open question (#797): its blocked task, answered with
+ *  POST /tasks/{id}/reply. The entry's id is the task's id. */
+export type InboxQuestion = {
+  task_id: string;
+  task_title: string;
+  text: string;
+  asked_at: string;
 };
 
 export type InboxPage = {
@@ -591,7 +624,7 @@ export type Guardrail = {
   agent_id?: string;
   rule_type: string;
   pattern: string;
-  params: { usd?: number } & Record<string, unknown>;
+  params: { usd?: number; period?: "lifetime" | "month" } & Record<string, unknown>;
   enabled: boolean;
   created_at: string;
 };
@@ -1388,6 +1421,9 @@ export type SecretLifetime = {
   credential_id?: string;
   rotatable?: boolean;
   warned_at?: string;
+  // provisioned: covey created this value itself (automatic access
+  // provisioning, #791) and revokes it when the agent is deleted.
+  provisioned?: boolean;
 };
 
 // A key may carry several values (spec/04): several subscription seats, several

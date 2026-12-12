@@ -78,6 +78,11 @@ type agentWithPhase struct {
 	// ones beside it, and the reason lives in the raw events (#139). A status
 	// nobody is shown is a status nobody acts on.
 	Wake *orchestrator.WakeTrouble `json:"wake_trouble,omitempty"`
+	// BudgetSpentUSD is the spend in the current period of the agent's own
+	// budget (budget_period): this month's cost for a monthly cap, the whole
+	// history otherwise. Only on the single-agent view and only with a cap —
+	// the figure a cap is read against (#781).
+	BudgetSpentUSD *float64 `json:"budget_spent_usd,omitempty"`
 }
 
 // phases: what the hosts are doing right now, or nothing when this installation
@@ -144,6 +149,11 @@ func (s *Server) handleGetAgent(w http.ResponseWriter, r *http.Request) {
 			out.Wake = t
 		}
 	}
+	if a.BudgetUSD > 0 && s.Obs != nil {
+		if spent, err := s.Obs.CostSince(r.Context(), a.ID, guardrails.PeriodStart(a.BudgetPeriod, time.Now())); err == nil {
+			out.BudgetSpentUSD = &spent
+		}
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -153,6 +163,14 @@ func (s *Server) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid id")
 		return
+	}
+	// What covey provisioned for the agent is revoked first (#791): the
+	// agent's secrets go with it, and the ids to revoke by with them. A
+	// failure is reported to a person, and does not keep the agent.
+	if s.Orch != nil {
+		if a, err := s.Registry.Get(r.Context(), id); err == nil && a.OrgID == p.OrgID {
+			s.Orch.DeprovisionAccess(r.Context(), a)
+		}
 	}
 	if err := s.Registry.Delete(r.Context(), p.OrgID, id); err != nil {
 		mapErr(w, err)
@@ -330,11 +348,19 @@ func (s *Server) handleBacklog(w http.ResponseWriter, r *http.Request) {
 	// behind, the archive included. Whoever searches is looking for a task that
 	// is no longer on the board; a search that stopped at the board's edge would
 	// only ever find what one can already see. Without q: the board as before.
+	//
+	// A task from a conversation shows its text only to who reads that
+	// conversation (conversationtasks.go): on the board it stays, redacted;
+	// from a search it is left out, since a redacted hit would still answer
+	// whether the words were said there.
+	leser := s.gespraechsLeser(principalFrom(r))
 	var tasks []backlog.Task
 	if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
 		tasks, err = s.Backlog.SearchByAgent(r.Context(), id, q, backlog.SearchMaxResults)
+		tasks = leser.lesbare(r.Context(), tasks)
 	} else {
 		tasks, err = s.Backlog.ListByAgent(r.Context(), id, r.URL.Query().Get("archived") == "1")
+		leser.schwaerzen(r.Context(), tasks)
 	}
 	if err != nil {
 		mapErr(w, err)
@@ -594,6 +620,13 @@ func (s *Server) handleTransitions(w http.ResponseWriter, r *http.Request) {
 		mapErr(w, err)
 		return
 	}
+	// The notes of the transitions carry the agent's question and who
+	// answered it — of a task from a conversation, only for who reads it.
+	if !s.gespraechsLeser(principalFrom(r)).aufgabeLesbar(r.Context(), id) {
+		for i := range trs {
+			trs[i].Note = ""
+		}
+	}
 	writeJSON(w, http.StatusOK, trs)
 }
 
@@ -602,6 +635,12 @@ func (s *Server) handleTaskNotes(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	// Of a task from a conversation the notes are the conversation's too:
+	// the answers given to it and what the run found.
+	if !s.gespraechsLeser(principalFrom(r)).aufgabeLesbar(r.Context(), id) {
+		writeJSON(w, http.StatusOK, []backlog.Note{})
 		return
 	}
 	notes, err := s.Backlog.ListNotes(r.Context(), id)
@@ -665,14 +704,30 @@ func (s *Server) handleSetBudget(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		BudgetUSD float64 `json:"budget_usd"`
+		// BudgetPeriod is optional; left out, the period stays as it is.
+		BudgetPeriod *string `json:"budget_period"`
 	}
 	if err := readJSON(r, &in); err != nil || in.BudgetUSD < 0 {
 		writeErr(w, http.StatusBadRequest, "budget_usd missing")
 		return
 	}
+	var period string
+	if in.BudgetPeriod != nil {
+		var ok bool
+		if period, ok = guardrails.NormalizeBudgetPeriod(strings.TrimSpace(*in.BudgetPeriod)); !ok {
+			writeErr(w, http.StatusBadRequest, "budget_period must be \"lifetime\" or \"month\"")
+			return
+		}
+	}
 	if err := s.Registry.SetBudget(r.Context(), id, in.BudgetUSD); err != nil {
 		mapErr(w, err)
 		return
+	}
+	if period != "" {
+		if err := s.Registry.SetBudgetPeriod(r.Context(), id, period); err != nil {
+			mapErr(w, err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -1618,6 +1673,23 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request) {
 	if in.Approve == nil {
 		writeErr(w, http.StatusBadRequest, "field approve (true|false) missing")
 		return
+	}
+	// An approval for a change whose own route is org_admin/security only
+	// (an egress host, a target system switched on) is decided by those
+	// roles too. The route below is open to the manage roles, and without
+	// this the seat the direct route refuses could approve its agent's
+	// request instead (spec/06).
+	if p.Role != identity.RoleOrgAdmin && p.Role != identity.RoleSecurity {
+		pending, err := s.Obs.GetApproval(r.Context(), p.OrgID, id)
+		if err != nil {
+			mapErr(w, err)
+			return
+		}
+		if orchestrator.SecurityOwnedApproval(pending.Action) {
+			writeErr(w, http.StatusForbidden,
+				pending.Action+" changes what only org_admin or security may change — only they may decide it")
+			return
+		}
 	}
 	appr, err := s.Obs.DecideApproval(r.Context(), p.OrgID, id, *in.Approve, &p.ID)
 	if err != nil {

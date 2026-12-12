@@ -30,6 +30,8 @@ The schedule source is config as code: every line in `HEARTBEAT.md` ([`02-agent-
 - alle: 30m      titel: Posteingang sichten   aufgabe: Prüfe neue Tickets und triagiere sie.
 - täglich: 09:00 titel: Tagesbericht          aufgabe: Fasse den gestrigen Tag zusammen.
 - alle: 5m nur-wenn: email titel: Postfach    aufgabe: Bearbeite die ungelesenen Mails.
+- alle: 5m  nur-zwischen: 08:00-18:00 Europe/Berlin titel: Queue (Tag)   aufgabe: Sichte die Queue.
+- alle: 15m nur-zwischen: 18:00-08:00 Europe/Berlin titel: Queue (Nacht) aufgabe: Sichte die Queue.
 ```
 
 Two schedule forms, exactly one per entry:
@@ -37,9 +39,25 @@ Two schedule forms, exactly one per entry:
 - **`alle:`** (every) — an interval (`30m`, `2h`, `1d`). Due as soon as the interval has elapsed since the last run.
 - **`täglich:`** (daily) — a fixed time of day (`HH:MM`, server time). Due once per day from that time onward.
 
+Use one line per task. Localized entries start with the schedule key and include a title on the same line, for example `- daily: 07:00 title: Daily review task: Follow the daily review playbook.` The schedule key selects the set of aliases for that line independently of the UI language. Leave whitespace after each key. Existing German title, task and condition keys are also accepted on localized lines.
+
+| Language | Interval | Daily | Title | Instructions |
+| --- | --- | --- | --- | --- |
+| German | `alle:` | `täglich:`, `taeglich:` | `titel:` | `aufgabe:` |
+| English | `every:` | `daily:` | `title:` | `task:` |
+| Spanish | `cada:` | `diario:` | `título:` | `tarea:` |
+| French | `toutes-les:` | `quotidien:` | `titre:` | `tâche:` |
+| Italian | `ogni:` | `giornaliero:` | `titolo:` | `compito:` |
+| Dutch | `elke:` | `dagelijks:` | `titel:` | `taak:` |
+| Polish | `co:` | `codziennie:` | `tytuł:` | `zadanie:` |
+| Portuguese | `a-cada:` | `diário:` | `título:` | `tarefa:` |
+| Japanese | `間隔:` | `毎日:` | `タイトル:` | `タスク:` |
+| Chinese | `每隔:` | `每天:` | `标题:` | `任务:` |
+
 Optional per entry:
 
 - **`nur-wenn:`** (only-if) — the name of a target system that has to report work first when the entry fires. The control plane asks the plugin through the optional `target.WorkChecker` interface (`HasWork`) with self-resolved secrets — for `email`, for instance: "are there unread mails in the working set?" If the system reports no work, the run is skipped without waking the agent; `last_fired_at` is advanced regardless, so the schedule keeps polling as usual. The check is fail-open: if the condition cannot be evaluated (plugin without `WorkChecker`, missing secrets, connection error), the heartbeat fires as usual — a broken condition must not leave work lying around. This turns the polling intake of webhook-less systems into a cheap control-plane check; the expensive runtime only starts when something is genuinely there.
+- **`nur-zwischen:`** (only-between) — a time-of-day window `HH:MM-HH:MM`, optionally followed by an IANA zone (`Europe/Berlin`). Outside the window the entry is **not due**: it neither fires nor advances `last_fired_at`, so the first tick inside the window fires it. The window is half-open (`08:00-18:00` fires at 08:00 and no longer at 18:00) and may wrap midnight (`18:00-08:00`), so two entries with complementary windows give a day and a night cadence without overlapping. Without a zone the window is read in server time, as `täglich:` is; with one it follows local time including daylight saving time. An empty window (`08:00-08:00`) or an unknown zone is a parse error. The window combines with both schedule forms and with `nur-wenn:`; the manual trigger ignores it, as it ignores `nur-wenn:`. Two entries are two heartbeats with their own titles — each deduplicates against its own open task, not against the other's.
 
 **Never wake twice on the same state (signature):** a `nur-wenn:` condition measures a level — "something is waiting there" stays true until the agent changes the state. For conversation threads (GitLab issue, merge request) that means: as long as the last contribution is not from the agent, the same item wakes it again at every interval. An agent that **deliberately** ends a run without commenting — the QA colleague's feedback was an approval, there is nothing to do — would therefore be woken permanently and would end up commenting only to switch off its own alarm clock. Between two agents this carries a runaway: every comment closes one's own gate and opens the other's.
 
@@ -49,7 +67,11 @@ Plugins can therefore deliver, via `target.SignedWorkChecker`, a **signature** o
 
 The advance is therefore tied to the run having written at all: plugins report via `target.SignatureWriter` which of their actions can move the signature (GitLab: everything that produces a note, including the system notes for assign, label, approval, push and merge), and the control plane compares that against the actions recorded for the run — the whole chain, a continuation included. A run that only read leaves the watermark alone, so the next tick fires for what arrived. What that does not cover is a foreign contribution to exactly the thread the agent commented on itself, within exactly that window; separating that would require the ids of the notes the agent wrote, and the recording holds the action, not the note it produced.
 
+**Item by item where the plugin signs that way.** For a plugin that lists each waiting item in its signature (`target.ItemSigner`, `<key>@<version>` entries), the state after a run also lists the items the run never touched. A run that deliberately stops early — a cap of five cases per run, one item per run — would mark the cases it left as handled, and nothing would wake the agent for them until somebody wrote on one (#764). The advance therefore works item by item from two states kept at firing, `fired_work_sig` (what the heartbeat fired on) and `prior_work_sig` (the watermark before it): an item whose entry moved between firing and completion was worked on and enters the watermark with its new entry; an item whose entry did not move keeps the entry it had before the firing, or stays out if it had none; an item that arrived during the run stays out. The next tick then finds a difference and fires for what is left, and earlier runs' items stay handled. Both states stay fixed for the whole chain, so a continuation's refresh counts what every segment did. A manual firing knows no state and clears both; its refresh advances to the whole state as before, and so does every plugin whose signature is one piece. The rule that a run without its own write leaves the watermark alone is unchanged: an agent that looks at the queue and deliberately answers nothing is woken for that state once, not again.
+
 A run that ends **without** a result (turn limit, escalation, error) does the opposite and releases the signature: the work it was woken for is still lying there.
+
+**Standstill wake.** Waking only on a change has a blind spot: two agents that each wait for the other see the same backlog on every tick, and nothing ever changes it — a merge request handed over and left alone, a conflict nobody rebases. The control plane therefore records when a gated heartbeat last actually woke its agent (`agent_heartbeats.woken_at`). If it would skip an unchanged backlog that has stood still for longer than `StandstillAfter` (default one day; negative switches it off), it fires once more and appends a platform note to the task: the state has not moved, find out why, move it or hand it explicitly to whoever can. The wake restarts the clock, so a backlog that stays stuck costs one run a day, not one per interval. An unknown wake time (the column is new) starts the clock instead of firing, so an upgrade does not wake every agent at once.
 
 Mechanics: on saving the config, the entries are materialised into `agent_heartbeats` (`titel:` is the key; `last_fired_at` survives config versions and starts at *now* — a freshly created heartbeat therefore fires only after its schedule has elapsed, not immediately). The dispatch loop's periodic tick checks due entries via SQL and creates them as a regular backlog task with `origin='heartbeat'` — from there the normal lifecycle applies (wake, triage, working). The kill switch and the fleet-wide emergency stop suppress firing.
 
@@ -183,6 +205,7 @@ On top of it sits a second, **purely presentational** dimension: the **stage**. 
 - **Persistence:** table `agent_stages` (per agent, with `position`/`color`), the task references `stage_id` (nullable → "no stage"). Deleting a stage resets affected tasks to `NULL`, never data loss.
 - **Overlay, not replacement:** a task simultaneously has a `state` (e.g. `blocked`) and a `stage` (e.g. `Waiting`). The UI's kanban columns come from the stages; the state sits as a badge on the card.
 - **Auto-follow of the default columns:** every agent starts with `Backlog → In progress → Done`. As long as a task sits in one of those default columns (or in none), the store advances the column automatically on a state transition (`open`→Backlog, `in_progress`/`blocked`→In progress, terminal→Done). As soon as agent or human deliberately places the task in a **custom** column, manual placement applies — auto-follow no longer touches it. If a default column is missing (renamed/deleted), the advancing simply does not happen.
+- **A move never contradicts the state.** A manual move changes the column, not the state, so the store refuses (`ErrStageContradictsState`, HTTP 409) a move into a default column that claims a lifecycle the task does not have: an unfinished task into "Done", a finished one back into "Backlog" or "In progress". This holds for both paths, human drag and agent `set_stage`; the board does not offer such a column as a drop target, and does not let finished cards be dragged at all. The way into "Done" is the lifecycle (finishing, cancelling), the way out of it is a retry. Custom columns and "no stage" carry no state meaning and stay free.
 
 ### Notes: interim state on the task
 

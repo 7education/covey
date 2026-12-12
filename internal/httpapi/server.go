@@ -35,6 +35,7 @@ import (
 	"covey/internal/config"
 	"covey/internal/dream"
 	"covey/internal/egress"
+	"covey/internal/githubapp"
 	"covey/internal/guardrails"
 	"covey/internal/homestore"
 	"covey/internal/identity"
@@ -213,6 +214,9 @@ type Server struct {
 	TeamsApp *teamsapp.Service
 	// TeamsUser is "Teams as a person" (#712); nil = not offered.
 	TeamsUser *teamsuser.Service
+	// GitHubApp connects organisations to GitHub through a GitHub App (the
+	// platform's shared one or their own). nil = not offered.
+	GitHubApp *githubapp.Service
 	// SSO is single sign-on per organisation (#723); nil = not offered.
 	SSO        *sso.Service
 	SessionTTL time.Duration
@@ -511,6 +515,12 @@ func (s *Server) Handler() http.Handler {
 	// Hiring: the one way out of the draft state, and only a human walks it
 	// (hiring.go, spec/20).
 	mux.Handle("POST /api/v1/agents/{id}/hire", s.agentScoped(manage, s.roster(orchestrator.RosterHired, s.handleHire)))
+	// The applications as one list, decided one by one or several at once —
+	// through the same two handlers as above and DELETE /agents/{id}
+	// (applications.go, #792).
+	mux.Handle("GET /api/v1/applications", s.rbac(manage, s.handleListApplications))
+	mux.Handle("POST /api/v1/applications/hire", s.rbac(manage, s.handleHireApplications))
+	mux.Handle("POST /api/v1/applications/reject", s.rbac(manage, s.handleRejectApplications))
 	mux.Handle("GET /api/v1/names/roll", s.rbac(manage, s.handleRollName))
 	// The brief: the agent form ends in an assignment to the People department
 	// (hiring.go, spec/20).
@@ -579,15 +589,16 @@ func (s *Server) Handler() http.Handler {
 	// Platform diagnostics: what a restart would run into, and which agent
 	// configs need catching up after an upgrade. Both existed only as
 	// subcommands, which is to say: only for whoever has a shell on the host.
-	// identity.RolePlatformAdmin, which this line used to name, is what
-	// RoleOrgAdmin was called before migration 0061 — so the rename, not a
-	// change of who may ask.
-	mux.Handle("GET /api/v1/platform/doctor", s.rbac([]string{identity.RoleOrgAdmin}, s.handleDoctor))
+	// The doctor reads the whole installation — every organisation's
+	// workplaces and agents, host paths, images, runners — so it belongs to
+	// whoever administers the installation, not to the admin of one tenant.
+	mux.Handle("GET /api/v1/platform/doctor", s.platformAdmin(s.handleDoctor))
 	// The confirmation that the block store lies in the backup. Not
 	// checkable, only to record — and for that very reason its own step, which
-	// a human takes (see handleConfirmHomeStoreBackup).
+	// a human takes (see handleConfirmHomeStoreBackup). It is an
+	// instance-wide setting, so the same gate as the doctor it answers.
 	mux.Handle("POST /api/v1/platform/doctor/home-store-backup",
-		s.rbac([]string{identity.RoleOrgAdmin}, s.handleConfirmHomeStoreBackup))
+		s.platformAdmin(s.handleConfirmHomeStoreBackup))
 	mux.Handle("GET /api/v1/platform/lint", s.rbac(append(manage, identity.RoleSecurity), s.handleOrgLint))
 	mux.Handle("GET /api/v1/platform/home-store", s.rbac(anyRole, s.handleGetStore))
 	mux.Handle("POST /api/v1/platform/home-store/cleanup", s.rbac(manage, s.handleCleanupStore))
@@ -610,6 +621,11 @@ func (s *Server) Handler() http.Handler {
 	// Whom a member writes to directly (#440): any agent, or those of their
 	// own departments.
 	mux.Handle("GET /api/v1/teamsuser", s.rbac(anyRole, s.handleTeamsUserStatus))
+	// GitHub Apps: connect the shared App, create an own one, disconnect.
+	mux.Handle("GET /api/v1/integrations/github", s.rbac(anyRole, s.handleGitHubAppStatus))
+	mux.Handle("POST /api/v1/integrations/github/connect", s.rbac(securityRoles, s.handleGitHubAppConnect))
+	mux.Handle("POST /api/v1/integrations/github/manifest", s.rbac(securityRoles, s.handleGitHubAppManifest))
+	mux.Handle("DELETE /api/v1/integrations/github", s.rbac(securityRoles, s.handleGitHubAppDisconnect))
 	mux.Handle("POST /api/v1/teamsuser/delegate", s.rbac(manage, s.handleTeamsUserDelegate))
 	mux.Handle("DELETE /api/v1/teamsuser/delegations/{agent}", s.rbac(manage, s.handleTeamsUserRevoke))
 	mux.Handle("GET /api/v1/teamsapp", s.rbac(anyRole, s.handleTeamsAppStatus))
@@ -648,6 +664,10 @@ func (s *Server) Handler() http.Handler {
 	// shell by it — and whoever manages the organisation switches it.
 	mux.Handle("GET /api/v1/org/team-surface", s.rbac(anyRole, s.handleGetTeamSurface))
 	mux.Handle("PATCH /api/v1/org/team-surface", s.rbac(manage, s.handleSetTeamSurface))
+	// Automatic access provisioning (#791): read by every role, switched by
+	// security — it lets covey create and revoke accounts in foreign systems.
+	mux.Handle("GET /api/v1/org/access-provisioning", s.rbac(anyRole, s.handleGetAccessProvisioning))
+	mux.Handle("PATCH /api/v1/org/access-provisioning", s.rbac(securityRoles, s.handleSetAccessProvisioning))
 	mux.Handle("GET /api/v1/org/recording-level", s.rbac(anyRole, s.handleGetOrgRecording))
 	mux.Handle("PATCH /api/v1/org/recording-level", s.rbac(securityRoles, s.handleSetOrgRecording))
 	mux.Handle("PATCH /api/v1/org/recording-retention", s.rbac(securityRoles, s.handleSetOrgRecordingRetention))
@@ -954,6 +974,11 @@ func (s *Server) Handler() http.Handler {
 	// bot.
 	mux.HandleFunc("POST /api/webhooks/teamsapp/{bot}", s.logIncoming(s.handleTeamsAppWebhook))
 	mux.HandleFunc("GET /api/teamsuser/callback", s.handleTeamsUserCallback)
+	// GitHub App flows come back here (public; bound by sealed state + flow
+	// cookie), and every organisation's App webhooks arrive at one address.
+	mux.HandleFunc("GET "+ghManifestBack, s.handleGitHubManifestReturn)
+	mux.HandleFunc("GET "+ghInstallBack, s.handleGitHubInstallReturn)
+	mux.HandleFunc("POST /api/webhooks/github-app", s.logIncoming(s.handleGitHubAppWebhook))
 	mux.HandleFunc("GET /api/teamsapp/signin", s.handleTeamsAppPersonSignIn)
 	mux.HandleFunc("GET /api/teamsapp/person-callback", s.handleTeamsAppPersonCallback)
 	mux.HandleFunc("POST /api/trigger/{token}", s.logIncoming(s.handleAgentTrigger))
@@ -1090,8 +1115,10 @@ func mapErr(w http.ResponseWriter, err error) {
 		errors.Is(err, pgx.ErrNoRows):
 		writeErr(w, http.StatusNotFound, "not found")
 	case errors.Is(err, backlog.ErrInvalidTransition),
+		errors.Is(err, backlog.ErrStageContradictsState),
 		errors.Is(err, org.ErrLastAdmin), errors.Is(err, org.ErrEmailTaken),
 		errors.Is(err, org.ErrAlreadyMember), errors.Is(err, org.ErrSharedLogin),
+		errors.Is(err, org.ErrUnconfirmedLogin),
 		errors.Is(err, accounts.ErrLastSystemAdmin), errors.Is(err, org.ErrManagerCycle),
 		errors.Is(err, org.ErrLastSystemAdmin):
 		writeErr(w, http.StatusConflict, err.Error())

@@ -98,6 +98,11 @@ func (o *Orchestrator) platformIssue(ctx context.Context, agent agents.Agent, ta
 		}
 		call, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
+		// The URL is the organisation's; the request is the control plane's (#692).
+		call, err = orgURLContext(call, cred.BaseURL)
+		if err != nil {
+			return fail("the issue cannot be filed on %s: %v", system, err)
+		}
 		res, err = sys.Execute(call, "create_issue", params, cred)
 		if err != nil {
 			return fail("%s refused the issue: %v", system, err)
@@ -183,6 +188,11 @@ func (o *Orchestrator) platformRepo(ctx context.Context, orgID uuid.UUID) (strin
 // broker, nothing in a sandbox: the agent never sees it, which is why it can be
 // the token of a bot account that may write issues and nothing else.
 func (o *Orchestrator) platformIssueCredential(ctx context.Context, orgID uuid.UUID, system string) (target.Credential, string) {
+	if system == "github" {
+		if t, c, err := o.GitHubApp.Token(ctx, orgID); err == nil {
+			return target.Credential{BaseURL: o.GitHubApp.BaseURL(), Token: t.Value, Login: c.BotLogin()}, ""
+		}
+	}
 	token, err := o.Secrets.Get(ctx, orgID, system+"_token")
 	if err != nil || strings.TrimSpace(token) == "" {
 		return target.Credential{}, fmt.Sprintf(
@@ -193,7 +203,7 @@ func (o *Orchestrator) platformIssueCredential(ctx context.Context, orgID uuid.U
 	base, _ := o.Secrets.Get(ctx, orgID, system+"_url")
 	ca, _ := o.Secrets.Get(ctx, orgID, system+"_ca")
 	if base == "" {
-		if d, ok := target.Describe(system); !ok || !d.BaseURLOptional {
+		if d, ok := o.Targets.Describe(ctx, orgID, system); !ok || !d.BaseURLOptional {
 			return target.Credential{}, fmt.Sprintf("no %s_url is stored — half a setup", system)
 		}
 	}

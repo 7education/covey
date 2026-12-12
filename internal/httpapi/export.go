@@ -38,14 +38,17 @@ const (
 )
 
 type bundleAgent struct {
-	Slug            string  `json:"slug"`
-	DisplayName     string  `json:"display_name"`
-	Runtime         string  `json:"runtime"`
-	Model           string  `json:"model,omitempty"`
-	Effort          string  `json:"effort,omitempty"`
-	MaxTurns        int     `json:"max_turns,omitempty"`
-	BudgetUSD       float64 `json:"budget_usd,omitempty"`
-	SupervisorEmail string  `json:"supervisor_email,omitempty"`
+	Slug        string  `json:"slug"`
+	DisplayName string  `json:"display_name"`
+	Runtime     string  `json:"runtime"`
+	Model       string  `json:"model,omitempty"`
+	Effort      string  `json:"effort,omitempty"`
+	MaxTurns    int     `json:"max_turns,omitempty"`
+	BudgetUSD   float64 `json:"budget_usd,omitempty"`
+	// BudgetPeriod is what budget_usd is measured against: "lifetime"
+	// (default) or "month" (#781).
+	BudgetPeriod    string `json:"budget_period,omitempty"`
+	SupervisorEmail string `json:"supervisor_email,omitempty"`
 	// JobTitle is the function in the employee profile. Part of the bundle
 	// because agents are employees (spec/02): a template that describes a role
 	// but leaves the function empty produces a colleague nobody can find in the
@@ -207,6 +210,7 @@ func (s *Server) buildBundle(ctx context.Context, orgID, agentID uuid.UUID, incl
 			Model: a.Model, Effort: a.Effort, MaxTurns: a.MaxTurns, BudgetUSD: a.BudgetUSD,
 			WebhookEnabled: a.WebhookToken != nil,
 			WarmSandbox:    a.WarmSandbox,
+			BudgetPeriod:   exportBudgetPeriod(a.BudgetPeriod),
 			Services:       a.Services,
 			JobTitle:       a.JobTitle,
 		},
@@ -610,6 +614,12 @@ func (s *Server) handleImportAgent(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "agent.model: "+msg)
 		return
 	}
+	period, ok := guardrails.NormalizeBudgetPeriod(strings.TrimSpace(b.Agent.BudgetPeriod))
+	if !ok {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("agent.budget_period must be %q or %q", guardrails.BudgetLifetime, guardrails.BudgetMonth))
+		return
+	}
+	b.Agent.BudgetPeriod = period
 	// Placeholder ID for the validation only — the agent does not exist yet.
 	probeID := uuid.New()
 	for _, g := range b.Guardrails {
@@ -628,9 +638,10 @@ func (s *Server) handleImportAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// RBAC as at the individual endpoints: guard rails, egress and tool
-	// allowlists are only changed by security roles — being contained in the
-	// bundle means 403 for other roles, not silent skipping.
+	// RBAC as at the individual endpoints: guard rails, egress, tool
+	// allowlists and the system covey are only granted by security roles —
+	// being contained in the bundle means 403 for other roles, not silent
+	// skipping.
 	canSecurity := p.Role == identity.RoleOrgAdmin || p.Role == identity.RoleSecurity
 	if !canSecurity {
 		var restricted []string
@@ -641,11 +652,16 @@ func (s *Server) handleImportAgent(w http.ResponseWriter, r *http.Request) {
 			len(parseEgressFile(b.Files["EGRESS.md"]).Hosts) > 0 {
 			restricted = append(restricted, "egress")
 		}
-		for _, acc := range agents.ParseAccess(b.Files["ACCESS.md"]) {
+		access := agents.ParseAccess(b.Files["ACCESS.md"])
+		for _, acc := range access {
 			if len(acc.Tools) > 0 {
 				restricted = append(restricted, "tool-allowlists")
 				break
 			}
+		}
+		// A new agent holds nothing yet, so any covey entry is a grant.
+		if agents.PlatformAccessAdded(nil, access) {
+			restricted = append(restricted, "the system covey")
 		}
 		if len(restricted) > 0 {
 			writeErr(w, http.StatusForbidden, "bundle contains "+strings.Join(restricted, ", ")+" — import only with org_admin or security")
@@ -749,6 +765,12 @@ func (s *Server) handleImportAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.Agent.BudgetUSD > 0 {
 		if err := s.Registry.SetBudget(ctx, a.ID, b.Agent.BudgetUSD); err != nil {
+			mapErr(w, err)
+			return
+		}
+	}
+	if b.Agent.BudgetPeriod != guardrails.BudgetLifetime {
+		if err := s.Registry.SetBudgetPeriod(ctx, a.ID, b.Agent.BudgetPeriod); err != nil {
 			mapErr(w, err)
 			return
 		}
@@ -898,4 +920,13 @@ func (s *Server) handleImportAgent(w http.ResponseWriter, r *http.Request) {
 		warnings = []string{}
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"agent": a, "warnings": warnings})
+}
+
+// exportBudgetPeriod leaves the default out of the bundle, so a bundle of an
+// agent without a periodic cap reads as it did before periods existed.
+func exportBudgetPeriod(p string) string {
+	if p == guardrails.BudgetMonth {
+		return p
+	}
+	return ""
 }
