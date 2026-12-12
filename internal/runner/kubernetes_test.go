@@ -20,7 +20,7 @@ import (
 func kubeFixture() (*Kubernetes, *fake.Clientset) {
 	c := fake.NewSimpleClientset()
 	n := NewNode(uuid.New(), uuid.New(), &Docker{}, nil)
-	k := &Kubernetes{core: c.CoreV1(), net: c.NetworkingV1(), runner: n.RunnerID.String(), node: n, helper: "runner", ns: "covey-sandboxes"}
+	k := &Kubernetes{dnsServer: "10.96.0.10", core: c.CoreV1(), net: c.NetworkingV1(), runner: n.RunnerID.String(), node: n, helper: "runner", ns: "covey-sandboxes"}
 	return k, c
 }
 func TestIsolatedWorkplaces(t *testing.T) {
@@ -34,6 +34,10 @@ func TestIsolatedWorkplaces(t *testing.T) {
 			t.Fatal(err)
 		}
 		p := k.sandboxPod(StartSandbox{AgentID: id, Image: "base", EgressToken: "test"}, nil, "/opt/engine")
+		dns := p.Spec.DNSConfig
+		if p.Spec.DNSPolicy != v1.DNSNone || dns == nil || len(dns.Nameservers) != 1 || dns.Nameservers[0] != k.dnsServer || len(dns.Searches) != 1 || dns.Searches[0] != p.Name+".covey-sandboxes.svc.cluster.local" {
+			t.Fatal("agent must use only its own service search domain")
+		}
 		p.UID = types.UID(id.String())
 		if *p.Spec.RuntimeClassName != "covey-gvisor" || *p.Spec.AutomountServiceAccountToken || len(p.Spec.InitContainers) != 1 || p.Spec.Containers[1].VolumeMounts[0].SubPath != "homes/"+id.String() {
 			t.Fatal("unsafe pod")

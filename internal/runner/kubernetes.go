@@ -21,6 +21,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 	"maps"
+	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -39,6 +40,7 @@ type Kubernetes struct {
 	core               core.CoreV1Interface
 	net                network.NetworkingV1Interface
 	ns, runner, helper string
+	dnsServer          string
 	node               *Node
 	engine             *Docker
 }
@@ -46,6 +48,10 @@ type Kubernetes struct {
 func NewKubernetesNode(n *Node, helper string) error {
 	if !strings.Contains(helper, "@sha256:") {
 		return errors.New("COVEY_HELPER_IMAGE must be digest pinned")
+	}
+	dnsServer := os.Getenv("COVEY_CLUSTER_DNS")
+	if addr, err := netip.ParseAddr(dnsServer); err != nil || addr.Zone() != "" || !addr.IsGlobalUnicast() {
+		return errors.New("COVEY_CLUSTER_DNS must be the cluster DNS service IP")
 	}
 	cfg, e := rest.InClusterConfig()
 	if e != nil {
@@ -59,7 +65,7 @@ func NewKubernetesNode(n *Node, helper string) error {
 	if e != nil {
 		return e
 	}
-	k := &Kubernetes{config: cfg, core: c, net: nw, ns: "covey-sandboxes", runner: n.RunnerID.String(), helper: helper, node: n, engine: n.Docker}
+	k := &Kubernetes{dnsServer: dnsServer, config: cfg, core: c, net: nw, ns: "covey-sandboxes", runner: n.RunnerID.String(), helper: helper, node: n, engine: n.Docker}
 	n.provider = k
 	n.Docker = nil
 	return nil
@@ -120,7 +126,10 @@ func (k *Kubernetes) sandboxPod(s StartSandbox, env []string, mount string) *v1.
 	p := k.homePod(s.AgentID)
 	p.Labels[roleKey] = "agent"
 	p.Spec.ActiveDeadlineSeconds = nil
-	p.Spec.DNSConfig = &v1.PodDNSConfig{Options: []v1.PodDNSConfigOption{{Name: "ndots", Value: ptr.To("1")}}, Searches: []string{p.Name + "." + k.ns + ".svc.cluster.local"}}
+	// Do not inherit host search suffixes. A refused query for a host
+	// suffix can terminate lookup before the agent's service subdomain.
+	p.Spec.DNSPolicy = v1.DNSNone
+	p.Spec.DNSConfig = &v1.PodDNSConfig{Nameservers: []string{k.dnsServer}, Options: []v1.PodDNSConfigOption{{Name: "ndots", Value: ptr.To("1")}}, Searches: []string{p.Name + "." + k.ns + ".svc.cluster.local"}}
 	p.Spec.Volumes = append(p.Spec.Volumes, v1.Volume{Name: "stage", VolumeSource: v1.VolumeSource{EmptyDir: &v1.EmptyDirVolumeSource{}}})
 	init := p.Spec.Containers[0].DeepCopy()
 	init.Name = "prepare"
