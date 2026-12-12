@@ -7,7 +7,8 @@ Recreate replica owns the runner identity. Preserve its registered token and
 the organisation's master key separately from PVCs.
 
 The runner requires an in-cluster service account, a pinned COVEY_HELPER_IMAGE
-of the same runner build, a list of approved digest references in runner.toml
+of the same runner build, COVEY_CLUSTER_DNS set to the cluster DNS Service IP,
+a list of approved digest references in runner.toml
 and COVEY_EGRESS_LISTEN_ADDR=:8495. Add the public control hostname to
 COVEY_EGRESS_ALLOW for the daemon WebSocket. The hard boundary is enforced by
 cluster network and admission policies. Do not start with general-purpose
