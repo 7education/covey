@@ -64,12 +64,12 @@
     "templates": "テンプレート",
     "org": "組織図",
     "costs": "コスト",
-    "setup": "セットアップ",
-    "control": "監督",
-    "guardrails": "ガードレール",
-    "secrets": "シークレット",
-    "targets": "対象システム",
-    "egress": "外向き通信",
+    "setup": "ツール",
+    "control": "セキュリティ",
+    "guardrails": "ルール",
+    "secrets": "認証情報",
+    "targets": "接続済みシステム",
+    "egress": "インターネット接続",
     "platform": "プラットフォーム",
     "users": "ユーザー",
     "organizations": "組織",
@@ -77,20 +77,21 @@
     "logout": "ログアウト",
     "userMenu": "ユーザーメニュー",
     "profile": "プロフィールと設定",
-    "audit": "監査",
-    "requests": "リクエスト",
+    "audit": "記録",
+    "requests": "通信",
     "skills": "スキル",
     "voices": "ボイス",
     "setupPage": "セットアップ",
     "inbox": "受信箱",
-    "administrationSection": "管理",
-    "administration": "組織",
+    "administrationSection": "組織",
+    "administration": "設定",
     "approvals": "承認",
     "infrastructure": "インフラ",
     "apps": "covey アプリ",
     "helpShort": "ヘルプ",
     "menu": "メニュー",
-    "workflows": "ワークフロー"
+    "workflows": "ワークフロー",
+    "members": "メンバー"
   },
   "costs": {
     "title": "コストとトークン",
@@ -237,7 +238,7 @@
     }
   },
   "audit": {
-    "title": "監査",
+    "title": "記録",
     "count": "{{count}} 件",
     "lead": "人がプラットフォームに対して行ったこと。エージェントの側を示す記録の対になるものです。誰が何にいつ触れたかが残ります。中身は意図的に含めていません。含めれば秘密の値までそこに入ってしまうからです。",
     "searchPlaceholder": "検索（パス、人、メソッド）",
@@ -382,6 +383,10 @@
     "slug": "スラッグ",
     "budget": "予算",
     "guided": {
+      "configRole": "役割",
+      "configResponsibilities": "担当範囲",
+      "configOrganisation": "組織",
+      "configSupervisor": "上長: {{name}}。問題はこの人にエスカレーションしてください。",
       "step": {
         "who": "誰が",
         "job": "仕事",
@@ -427,7 +432,13 @@
     "colSlug": "スラッグ",
     "colEngine": "エンジン",
     "colBudget": "予算",
-    "colState": "状態"
+    "colState": "状態",
+    "selectApplications": "選択",
+    "hireSelected": "選択した候補を採用 ({{count}})",
+    "hireSelectedResult": "{{ok}} 件採用、{{failed}} 件未採用",
+    "selectApplication": "{{name}} を選択",
+    "selectCancel": "キャンセル",
+    "notReady": "準備未完了: {{why}}"
   },
   "agent": {
     "notFound": "エージェントが見つかりません。",
@@ -509,7 +520,11 @@
       "runs": "LLM 実行",
       "budget": "予算",
       "noCap": "上限なし",
-      "cached": "うち {{n}} はキャッシュから"
+      "cached": "うち {{n}} はキャッシュから",
+      "budgetSpent": "{{cap}} 中 {{spent}}",
+      "budgetSpentMonth": "今月 {{cap}} 中 {{spent}}",
+      "perMonth": "月ごと",
+      "resumesOn": "{{date}} に再開"
     },
     "backlog": {
       "newTask": "新しいタスク",
@@ -525,6 +540,11 @@
       "editColumns": "列を編集",
       "doneEditing": "完了",
       "noStageColumn": "工程なし",
+      "stageNames": {
+        "backlog": "バックログ",
+        "inProgress": "進行中",
+        "done": "完了"
+      },
       "empty": "バックログは空です。",
       "archived": "アーカイブ済み",
       "waitingOn": "{{key}} を待っています",
@@ -548,6 +568,8 @@
       "originAgent": "{{slug}} が作成",
       "originHeartbeat": "ハートビート",
       "parentTask": "親タスク",
+      "redactedTitle": "会話から生まれたタスク",
+      "redactedHint": "このタスクはあなたが参加していない会話から生まれました。本文と結果は会話のメンバーだけが見られます。",
       "cost": "コスト",
       "costHint": "このタスクの実行にこれまでかかったコスト — {{n}} 件の記録から",
       "costEntries": "{{n}} 件の記録から",
@@ -577,8 +599,8 @@
       "emptyAll": "まだ記録はありません。"
     },
     "heartbeat": {
-      "desc": "HEARTBEAT.md（Config タブ）による定期タスクです。期限を過ぎた実行は、コントロールプレーンがバックログのタスクとして自動的に作ります。タイムラインは今後 24 時間を示します。時刻はサーバー時刻です。",
-      "noHeartbeats": "ハートビートが定義されていません。Config タブで HEARTBEAT.md を追加してください。例: - alle: 30m titel: 受信箱を確認 aufgabe: … 。",
+      "desc": "HEARTBEAT.md（振る舞い タブ）による定期タスクです。期限を過ぎた実行は、コントロールプレーンがバックログのタスクとして自動的に作ります。タイムラインは今後 24 時間を示します。時刻はサーバー時刻です。",
+      "noHeartbeats": "ハートビートが定義されていません。振る舞い タブで HEARTBEAT.md を追加してください。例: - alle: 30m titel: 受信箱を確認 aufgabe: … 。",
       "taskOpen": "タスクが未完了",
       "taskOpenHint": "前回の実行のタスクがまだ終わっていません。それまで新しい実行は作られません。",
       "lastRun": "前回の実行は {{delta}} 前",
@@ -594,6 +616,10 @@
       "schedule_daily": "毎日 {{time}}",
       "onlyIf": "{{system}} が仕事を知らせたときだけ",
       "onlyIfHint": "実行のたびに、コントロールプレーンが対象システム {{system}} に仕事があるか（未読メールなど）を尋ねます。なければエージェントを起こさずに実行を飛ばします。",
+      "window": "{{window}} のみ",
+      "windowHint": "{{window}}（{{zone}}）の間だけ実行されます。時間外はハートビートの対象外で、時間帯に入った最初のティックで実行されます。",
+      "serverZone": "サーバー時刻",
+      "outsideWindow": "時間帯 {{window}} の外です。時間帯に入った最初のティックで実行されます。",
       "system": "プラットフォーム",
       "systemHint": "プラットフォーム全体の既定ハートビートです（HEARTBEAT.md 由来ではありません）。同じタイトルの HEARTBEAT.md の項目でエージェントごとに上書きできます。",
       "pausedWhileStopped": "一時停止 — エージェントが停止中で、スケジューラーは発火しません",
@@ -617,14 +643,11 @@
       "templateName": "テンプレート名",
       "templateDesc": "説明（任意）",
       "saveBtn": "保存",
-      "exportBundle": "バンドルとして書き出す",
-      "importBundle": "バンドルを取り込む（config のみ）",
-      "importConfirm": "このエージェントの config をバンドルの内容で上書きしますか？ 適用されるのは設定ファイルだけです（新しいバージョンとして）。プロフィール、シークレット、ガードレールは変わりません。",
+      "exportBundle": "エクスポート",
+      "importBundle": "インポート",
+      "importConfirm": "このエージェントの設定をファイルの内容で置き換えますか？ 新しいバージョンとして保存され、プロフィール・認証情報・ルールは変わりません。",
       "importInvalidJson": "JSON が不正です。正しいバンドルではありません。",
-      "newVersion": "新しいバージョンとして保存",
       "cancel": "キャンセル",
-      "versionInfo": "Config as code: 変更のたびに新しいバージョン{{version}}が生まれます。",
-      "currentVersion": " — 現在 v{{v}}",
       "assist": {
         "title": "AI アシスタント",
         "hint": "エージェントに何をしてほしいか、あるいは振る舞いのどこが気になるかを書いてください。アシスタントは設定変更を下書きとして提案します。新しいバージョンを保存して初めて効力を持ちます。",
@@ -634,6 +657,55 @@
         "apply": "{{file}} に適用",
         "applied": "適用しました",
         "reset": "新しい会話"
+      },
+      "intro": "エージェントが毎回の作業の前に読む内容です。変更はそのたびに新しいバージョンとして保存されます。",
+      "versionNow": "現在のバージョン: {{v}}。",
+      "doc": {
+        "soul": {
+          "title": "役割と任務",
+          "desc": "エージェントが誰で、何をし、どう話すか。",
+          "placeholder": "あなたは誰で、任務は何か、どう話し、どこまでが範囲か。"
+        },
+        "playbooks": {
+          "title": "仕事の進め方",
+          "desc": "よくある作業を一歩ずつどう進めるか。",
+          "placeholder": "## 依頼への対応\n1. …"
+        },
+        "capabilities": {
+          "title": "担当範囲",
+          "desc": "何を担当し、何を明確に担当しないか。",
+          "placeholder": "- 担当: …\n- 担当外: …"
+        },
+        "org": {
+          "title": "連絡先",
+          "desc": "不明な点があるときに誰に相談するか。",
+          "placeholder": "請求書の質問: 経理 …"
+        },
+        "heartbeat": {
+          "title": "定期タスク",
+          "desc": "タスクごとに1行で記述します。一定間隔には「間隔:」、毎日決まった時刻には「毎日:」を使います。",
+          "placeholder": "- 間隔: 30m タイトル: 受信箱を確認 タスク: 新着メッセージを確認する。"
+        }
+      },
+      "edit": "編集",
+      "add": "追加",
+      "done": "完了",
+      "changed": "変更あり",
+      "more": "その他のファイル",
+      "moreDesc": "テキスト表示。通常はそれぞれのページで管理します: {{files}}",
+      "openThere": "そちらを開く",
+      "unsavedTitle": "未保存の変更",
+      "discard": "破棄",
+      "saveVersion": "バージョン {{v}} として保存",
+      "share": "テンプレートと共有",
+      "shareDesc": "設定を新しいエージェント用のテンプレートとして保存するか、ファイルとして渡します。",
+      "importOverwrite": "上書き",
+      "where": {
+        "access": "接続システムへのアクセス。「Tools & Skills」で管理します。ここでの変更はそちらに反映され、セキュリティ権限が必要です。",
+        "egress": "インターネットアクセス。「インターネットアクセス」で管理します。ここでの変更はそちらに反映され、セキュリティ権限が必要です。",
+        "kpis": "作業記録用の指標。エージェント自身には見えません。",
+        "tone": "文章を評価する基準となるトーンとスタイル。",
+        "other": "設定のその他のファイル。"
       }
     },
     "memory": {
@@ -771,7 +843,9 @@
       "savedOk": "{{key}} を保存しました。",
       "agentOwn": "エージェント固有",
       "noOwn": "エージェント固有のシークレットはまだありません。",
-      "delete": "削除"
+      "delete": "削除",
+      "provisioned": "covey が作成",
+      "provisionedHint": "このトークンはエージェント採用時に covey が作成し、エージェント削除時に失効させます。"
     },
     "settings": {
       "profile": "プロフィール",
@@ -803,7 +877,10 @@
       "recordingHint": "このエージェントをどこまで記録するか。組織の下限より深くはできますが、下回ることはできません。スクリーンショットは「完全」のときだけです。",
       "budget": "予算（USD）",
       "budgetPlaceholder": "0 = 上限なし",
-      "budgetHint": "予算超過で停止します。タスクはバックログに戻ります。",
+      "budgetHint": "予算を使い切るとエージェントは停止し、タスクはバックログに戻ります。月ごとの予算なら翌月1日に再開します。",
+      "budgetPeriod": "予算の期間",
+      "budgetLifetime": "累計",
+      "budgetMonth": "月ごと",
       "warmSandbox": "ウォームサンドボックス",
       "warmOn": "オン — 実行の合間もサンドボックスを生かしておく",
       "warmOff": "オフ — サンドボックスは使い捨て",
@@ -858,7 +935,12 @@
         "oversightHint": "どこまで記録するか、いくらまで使えるか、疑わしいときに何を書き出すか。"
       },
       "recordingRetention": "記録の保持（日数）",
-      "recordingRetentionHint": "空欄 = 組織と同じ。数値は延ばすだけで、組織より短くはできません。0 = 無期限。"
+      "recordingRetentionHint": "空欄 = 組織と同じ。数値は延ばすだけで、組織より短くはできません。0 = 無期限。",
+      "subSchedule": "スケジュール",
+      "subTrigger": "トリガー",
+      "subBehaviour": "振る舞い",
+      "subEgress": "インターネットアクセス",
+      "subSecrets": "認証情報"
     },
     "skills": {
       "desc": "このエージェントが持つ能力です。自分のものと、ライブラリからリンクしたもの。実行のたびに、この一覧がそのままホームへ書き込まれます。各項目のうち、常に文脈に残るのは説明だけです。",
@@ -899,6 +981,8 @@
       "undone": "元に戻しました"
     },
     "lint": {
+      "ignoredHeartbeatSchedule": "この行はスケジュールのようですが、Covey は定期タスクとして登録しませんでした。",
+      "ignoredHeartbeatScheduleHint": "スケジュールとタイトルのキーを確認し、同じ行に記述してください。例: - 毎日: 07:00 タイトル: 日次レビュー",
       "title": "設定: {{count}} 件の指摘"
     },
     "performance": {
@@ -1007,7 +1091,8 @@
       "proposal": "提案",
       "finding": "所見",
       "issue": "問題",
-      "tool_request": "ツールの要望"
+      "tool_request": "ツールの要望",
+      "question": "質問"
     },
     "status": {
       "pending": "未処理",
@@ -1016,7 +1101,9 @@
       "expired": "期限切れ",
       "accepted": "受け入れ済み",
       "rejected": "見送り"
-    }
+    },
+    "agentAsks": "エージェントがあなたの回答を待っています。",
+    "answerInThread": "会話で回答する"
   },
   "improvements": {
     "by": "{{name}} より ·",
@@ -1035,14 +1122,19 @@
     "appliedAs": "バージョン {{v}} として適用しました"
   },
   "guardrails": {
-    "title": "ガードレール",
-    "subtitle": "中央で強制、フェイルクローズド",
+    "title": "ルール",
+    "subtitle": "すべてのエージェントに適用され、回避できない制限",
     "desc": "ルールはランタイムの外側で効きます。ブローカーと、ツールの層です。範囲を狭めればルールは厳しくできますが、全体に効く禁止ルールを緩めることはできません。一時停止したルールは残りますが効きません。",
     "noneByDefault": "ルールは定義されていません。それでも既定ではブローカーはフェイルクローズドのままです。",
     "paused": "一時停止",
     "ruleType": "ルールの種類",
     "pattern": "パターン",
     "cap": "上限（USD）",
+    "period": "期間",
+    "periods": {
+      "lifetime": "累計",
+      "month": "月ごと"
+    },
     "scope": "適用先",
     "allAgents": "すべてのエージェント（全体）",
     "onlyAgent": "{{name}} のみ",
@@ -1241,6 +1333,16 @@
       "org": "組織内のどの同僚にも",
       "department": "自分の部署の同僚だけ",
       "adminOnly": "変更できるのは組織管理者だけです。"
+    },
+    "accessProvisioning": {
+      "title": "アクセスの自動プロビジョニング",
+      "hint": "オン: エージェントを採用すると、covey はその ACCESS.md にある対応システムごとにエージェント専用のトークンを作成し（GitLab: グループアクセストークン。読み取りのみのスコープは Reporter、write または comment は Developer — それ以上は付与しません）、エージェント固有のシークレットとして保存し、期限切れ前に更新します。エージェントを削除するとトークンは失効します。停止では失効しません。既に専用トークンを持つエージェントには何もしません。システムごとに下記の組織シークレットが必要です。",
+      "off": "オフ — トークンは手動で作成",
+      "on": "オン — covey がエージェントのトークンを作成・失効",
+      "noSystems": "自動プロビジョニングに対応した有効なターゲットシステムはありません。",
+      "needs": "必要",
+      "ready": "準備完了",
+      "missing": "不足: {{keys}}"
     }
   },
   "orgs": {
@@ -1284,10 +1386,24 @@
     "noDirect": "なし",
     "supervisedAgents": "担当しているエージェント",
     "noAgents": "なし",
-    "readOnlyHint": "他の人のプロフィールは、管理者が「ユーザー」で管理します。",
+    "readOnlyHint": "他の人のプロフィールは管理者が「メンバー」で管理します。",
     "photoChange": "写真を変更",
     "photoRemove": "写真を削除",
-    "photoFailed": "写真を保存できませんでした。12 MB までの JPEG と PNG に対応しています。"
+    "photoFailed": "写真を保存できませんでした。12 MB までの JPEG と PNG に対応しています。",
+    "access": "ロールとアクセス",
+    "roleChange": "変更",
+    "roleSave": "ロールを保存",
+    "roleHint": "新しいロールは実行中のセッションも含め、すぐに反映されます。",
+    "ownRole": "自分のロールは別の管理者が変更します。",
+    "passwordTitle": "パスワード",
+    "passwordHint": "新しいパスワードを設定すると、その人はすべての場所でサインアウトされます。",
+    "ownPassword": "自分のパスワードは下で変更できます。",
+    "removeTitle": "組織から削除",
+    "removeHint": "その人はこの組織へのアクセスをすぐに失います。",
+    "openOrgChart": "組織図で見る",
+    "current": "現在",
+    "accessDesc": "この組織でこの人ができること。",
+    "profileDesc": "エージェントが適切な相手に頼めるよう、この人について知っていること。"
   },
   "runtimes": {
     "title": "エンジン",
@@ -1365,8 +1481,8 @@
     }
   },
   "secrets": {
-    "title": "シークレット",
-    "subtitle": "Postgres 内で AES-GCM 暗号化",
+    "title": "認証情報",
+    "subtitle": "エージェントがログインに使うパスワードとキー — 暗号化して保存",
     "noAccess": "あなたの役割（{{role}}）にはシークレット保管庫の権限がありません。",
     "desc": "シークレットは最初、ふつうの変数（サーバー名、URL）として読み取れます。トークンやパスワードは機微として印を付けてください。すると値は書き込み専用となり、API から二度と読み取れません。見分けのために先頭の数文字だけが残ります。",
     "key": "キー",
@@ -1739,7 +1855,7 @@
     "importSkipped": "除外: {{what}}"
   },
   "targets": {
-    "title": "対象システム",
+    "title": "接続済みシステム",
     "subtitle": "エージェントが働く先 — ストアから、自分でつないだもの、あるいは covey に同梱のもの",
     "desc": "対象システムはプラグインです。多くはストアから手に入ります。デプロイも covey の新しいリリースもなしにインストールできるカタログです。本当にコードが要るものだけが組み込まれています。REST を超えるプロトコル、OAuth のやり取り、サンドボックス内での作業などです。自前の REST システムは JSON マニフェストとしてつなぎます。",
     "noAccess": "あなたの役割（{{role}}）では対象システムを閲覧できますが、管理はできません。",
@@ -1839,11 +1955,32 @@
     },
     "tabAvailable": "利用可能",
     "toAvailable": "利用可能なものへ",
-    "kindWasm": "コード（wasm）"
+    "kindWasm": "コード（wasm）",
+    "githubApp": {
+      "title": "GitHub App",
+      "desc": "トークンを保存する代わりに GitHub App を接続します。covey がアクセストークンを自ら発行するため、期限切れがなく、ボットアカウントも不要です。",
+      "connectShared": "GitHub と接続",
+      "connectSharedHint": "選択したリポジトリに covey の App をインストールします。エージェントは {{bot}} として表示されます。",
+      "createOwn": "独自の GitHub App を作成",
+      "createOwnHint": "独自の名前を持つ組織の App（例: acme-agents[bot]）。GitHub が鍵を covey に直接渡すため、誰もコピーしません。",
+      "githubOrg": "GitHub 組織（空欄 = 個人アカウント）",
+      "appName": "App の名前",
+      "create": "GitHub で作成",
+      "connected": "{{bot}} として接続済み · {{account}}",
+      "notInstalled": "App {{app}} は作成済みですが、まだインストールされていません。",
+      "install": "インストール",
+      "disconnect": "切断",
+      "orToken": "または、下にトークンを保存してください:",
+      "noSite": "GitHub から戻るにはサイトアドレス（COVEY_SITE_URL）が必要です。",
+      "outcomeConnected": "GitHub に接続しました。",
+      "outcomeRequested": "インストールを申請しました。GitHub 組織のオーナーによる承認が必要です。",
+      "outcomeError": "GitHub への接続に失敗しました:",
+      "routingHint": "すべてのエージェントが App の名前を共有します。ラベル agent:<slug> またはコメント /covey <slug> で特定のエージェントを指定してください。返信は issue や pull request を書いたエージェントに戻ります。"
+    }
   },
   "egress": {
-    "title": "外向き通信",
-    "subtitle": "サンドボックスの外向き通信",
+    "title": "インターネット接続",
+    "subtitle": "エージェントがアクセスできるインターネット上のアドレス",
     "overview": "概要",
     "templates": "テンプレート",
     "allowed24h": "許可、直近 24 時間",
@@ -1927,8 +2064,8 @@
     }
   },
   "requests": {
-    "title": "リクエスト",
-    "subtitle": "境界での HTTP 通信",
+    "title": "通信",
+    "subtitle": "covey と接続済みシステムの間でやり取りされた内容",
     "intro": "対象システムのプラグインが送るすべてのリクエスト（外向き）と、covey が受け取るすべての Webhook（内向き）です。拒否されたものも含みます。記録はエージェントが「何をしたか」を示し、こちらは実際に線の上を何が流れたかを示します。監査証跡ではなく、保持期間の短い診断データです。資格情報は伏せられ、本文は切り詰められます。",
     "disabled": "リクエストログは無効です",
     "disabledHint": "COVEY_REQUEST_LOG=true（既定値）で有効にし、プロセスを再起動してください。",
@@ -2003,21 +2140,33 @@
   },
   "users": {
     "title": "ユーザー",
-    "subtitle": "この組織の人と役割（RBAC）",
-    "desc": "役割は稼働中のセッションにもすぐ反映されます。パスワードの再設定は、そのユーザーをすべての場所からログアウトさせます。組織で最後の org admin は削除も降格もできません。",
+    "desc": "この組織で働く人と、それぞれができること。ロールの変更はすぐに反映されます。",
     "noAccess": "あなたの役割（{{role}}）にはユーザー管理の権限がありません。",
     "email": "メールアドレス",
     "name": "名前",
     "role": "役割",
     "password": "パスワード（8 文字以上）",
-    "create": "作成",
+    "create": "追加",
     "profileHint": "肩書き、各プラットフォームでの識別子、担当範囲は、作成後にその人のプロフィールページで管理します。",
-    "passwordReset": "パスワード",
+    "passwordReset": "パスワードをリセット",
     "delete": "削除",
     "cantDeleteSelf": "自分のアカウントは削除できません",
     "self": "— あなた",
     "newPasswordLabel": "新しいパスワード（8 文字以上）— そのユーザーをすべての場所からログアウトさせます",
-    "setPassword": "設定"
+    "setPassword": "設定",
+    "add": "メンバーを追加",
+    "cancel": "キャンセル",
+    "count": "{{count}} 人",
+    "count_one": "{{count}} 人",
+    "confirmDelete": "{{name}} を本当に削除しますか？",
+    "rolesHelp": "各ロールでできること",
+    "roleDesc": {
+      "org_admin": "組織を管理します：メンバー、設定、すべてのエージェント。",
+      "agent_owner": "エージェントを採用し、設定し、一緒に働きます。",
+      "security": "ルールとインターネット接続を決め、エージェントの停止や承認ができます。",
+      "auditor": "記録と作業記録を閲覧します。変更はしません。",
+      "controlling": "コストと利用状況を確認します。"
+    }
   },
   "account": {
     "title": "アカウント",
@@ -2104,7 +2253,9 @@
       "ops": "プラットフォーム",
       "opsHint": "消えたランナー、対象システムが拒否した（または間もなく拒否する）認証情報、その他運用が知っておくべきこと。",
       "instanceOff": "管理者によってこのインストール全体で無効にされています。"
-    }
+    },
+    "developer": "開発者向け",
+    "developerDesc": "API キーと Claude Code 用の covey スキル。"
   },
   "profile": {
     "noProfile": "プロフィールは登録されていません。",
@@ -2112,12 +2263,15 @@
     "phone": "電話",
     "responsibilities": "担当範囲（エージェントから見えます）",
     "responsibilitiesPlaceholder": "例: プロジェクト educa の不具合修正をテストする",
-    "responsibilitiesHint": "プロフィールと担当範囲は、チーム名簿としてエージェントのプロンプトに入ります。たとえば GitLab のボットが、テストのために誰へ課題を割り当てればよいか分かるようになります。",
+    "responsibilitiesHint": "エージェントは役職と担当を見て、何を誰に頼むべきかを判断します。",
     "identityLabel": "{{system}} での識別子",
     "identityPlaceholder": "そのシステムでのユーザー名 / ログイン名",
     "noTargets": "有効な対象システムがありません。「対象システム」でいずれかが有効になると、各プラットフォームの識別子を管理できます。",
     "jobTitlePlaceholder": "例: QA エンジニア",
-    "save": "保存"
+    "save": "保存",
+    "identities": "他のシステムのログイン",
+    "identitiesHint": "エージェントがその人を認識し、仕事を割り当てられるようにします。実際に使うシステムだけ入力してください。",
+    "saved": "保存しました。"
   },
   "help": {
     "title": "ヘルプ",
@@ -2315,19 +2469,24 @@
     "failed": "依頼は失敗しました。"
   },
   "administration": {
-    "title": "管理",
+    "title": "組織",
     "subtitle": "この組織",
-    "tabProfile": "プロフィール",
-    "tabMembers": "メンバーと役割",
+    "tabProfile": "一般",
+    "tabMembers": "メンバー",
     "tabUsage": "利用状況",
-    "tabAudit": "監査",
-    "profileDesc": "この組織の基本情報です。説明とプラットフォームのリポジトリは組織図にもあります。同じ保管先への、二つ目の入り口です。",
+    "profileDesc": "組織の概要と、エージェントとの働き方。",
     "usageDesc": "この組織が使っている量です。いつかこの数字と突き合わせることになる上限は、まだ存在しません。",
     "members": "メンバー",
     "agents": "エージェント",
     "agentsActive": "うち稼働中",
     "cost30d": "コスト（30 日）",
-    "tabDiagnostics": "診断"
+    "tabDiagnostics": "診断",
+    "tabSignIn": "サインイン",
+    "groupCompany": "会社",
+    "groupWork": "共同作業",
+    "groupVoice": "言語と音声",
+    "advanced": "詳細設定",
+    "advancedDesc": "めったに使わない技術的な設定。"
   },
   "platform": {
     "seatAddPick": "組織に追加…",
@@ -2339,7 +2498,7 @@
     "tabAccounts": "アカウント",
     "tabSettings": "設定",
     "tabWaitlist": "ウェイトリスト",
-    "accountsDesc": "このインストールのすべてのログインです。右側の区分はインスタンスに属し、その下の役割はそれぞれ一つの組織に属し、そこで与えられます。",
+    "accountsDesc": "このインストールのすべてのサインイン。クリックするとアカウントが開き、所属する組織とそこでのロール、インストールを管理できるかどうかが表示されます。",
     "noAccounts": "アカウントはまだありません。",
     "you": "— あなた",
     "unverified": "未確認",
@@ -2459,7 +2618,19 @@
     },
     "deleteAccount": "アカウントを削除",
     "deleteAccountConfirm_one": "{{email}} を席ごと完全に削除しますか?元に戻せません。",
-    "deleteAccountConfirm_other": "{{email}} を {{count}} 件の席ごと完全に削除しますか?元に戻せません。"
+    "deleteAccountConfirm_other": "{{email}} を {{count}} 件の席ごと完全に削除しますか?元に戻せません。",
+    "accountsSearch": "名前、メール、組織で検索",
+    "accountsCount": "{{count}} 件のアカウント",
+    "accountsCount_one": "{{count}} 件のアカウント",
+    "detailOrgs": "組織",
+    "detailInstance": "このインストール",
+    "levelHint": "システム管理者はすべての組織を含むインストール全体を管理します。",
+    "seatRemoveConfirm": "{{org}} から削除しますか？",
+    "seatAddButton": "組織に追加",
+    "deleteHint": "サインインとすべての組織の所属を削除します。元に戻せません。",
+    "levelDescUser": "アカウントが所属する組織で作業します。",
+    "levelDescAdmin": "すべての組織を含むインストール全体を管理します。",
+    "seatOrgLabel": "組織"
   },
   "catalog": {
     "loading": "カタログを読み込んでいます …",
@@ -2809,7 +2980,8 @@
       "proposal": "提案",
       "finding": "指摘",
       "issue": "報告",
-      "tool_request": "申請"
+      "tool_request": "申請",
+      "question": "質問"
     },
     "suche": "同僚を検索",
     "nichtsGefunden": "見つかりませんでした。",
@@ -2857,9 +3029,9 @@
     "sucheMarkieren": "相手を選ぶ",
     "ungelesen": "未読メッセージ {{count}} 件",
     "ungelesen_one": "未読メッセージ {{count}} 件",
-    "ungelesenTitel": "未読",
     "bereiche": "エリア",
-    "gestopptHinweis": "{{name}} は停止中です。緊急停止が有効な間、{{name}} はメッセージを受け付けません。"
+    "gestopptHinweis": "{{name}} は停止中です。緊急停止が有効な間、{{name}} はメッセージを受け付けません。",
+    "zuletzt": "最近"
   },
   "mobile": {
     "verbindenTitel": "あなたの covey はどこですか？",
@@ -3111,7 +3283,31 @@
     "statusLeer": "このステータスのメモはありません。",
     "orgKoppeln": "別の組織を連携",
     "orgNichtGekoppelt": "まだアプリにありません。ブラウザでその組織に切り替え、プロフィール → モバイルアプリから連携してください。",
-    "updatesSuchen": "アップデートを確認"
+    "updatesSuchen": "アップデートを確認",
+    "eingang": "受信箱",
+    "eingangKollegen": "あなたを待っている同僚",
+    "eingangAblaeufe": "ワークフローの承認",
+    "eingangVorschlaege": "改善の提案",
+    "eingangLeer": "あなたを待っているものはありません。",
+    "eingangLeerHinweis": "同僚からの質問と承認、あなたの判断が必要なワークフロー、新しい同僚がここに表示されます。",
+    "eingangFehler": "受信箱を読み込めませんでした。下に引いて更新してください。",
+    "freigabenOffen": "{{count}} 件があなたを待っています",
+    "freigabenOffen_one": "{{count}} 件があなたを待っています",
+    "freigabeSeit": "{{when}} から待機中",
+    "freigabeSchritt": "ステップ: {{step}}",
+    "neueKollegen": "新しい同僚",
+    "bewerbungBereit": "採用できます",
+    "bewerbungFehlt": "不足: {{names}}",
+    "bewerbungNichtAktiv": "未有効化: {{names}}",
+    "bewerbungVon": "{{name}} が作成",
+    "bewerbungAuswaehlen": "選択",
+    "bewerbungenEinstellen": "選択した候補を採用 ({{count}})",
+    "bewerbungNichtAuswaehlbar": "まだ採用できません",
+    "bewerbungEingestellt": "採用済み",
+    "bewerbungAbgelehnt": "却下済み",
+    "bewerbungErgebnis": "{{ok}} 件採用、{{failed}} 件未採用",
+    "eingangRueckfragen": "質問",
+    "darfNichtAntworten": "あなたのロールではこの質問に回答できません。回答できるのは、質問された人、エージェントの上長、org_admin または agent_owner です。"
   },
   "appLink": {
     "title": "covey アプリで開く",
@@ -3145,7 +3341,7 @@
     },
     "entscheiden": {
       "titel": "あなたの判断が必要なとき",
-      "text": "同僚が先に進めないときは、あなたに質問します。質問は会話の入力欄の上にカードとして表示されます。あなたが答えるか判断すると、作業が再開します。"
+      "text": "同僚が先に進めないときは、あなたに質問します。あなたを待っているものはすべて受信箱にまとめられ、質問は会話の入力欄の上にもカードとして表示されます。あなたが答えるか判断すると、作業が再開します。"
     },
     "notizen": {
       "titel": "メモ",
@@ -3161,7 +3357,7 @@
     },
     "teamApp": {
       "titel": "チーム",
-      "text": "同僚をタップすると会話できます。あなたを待っている人が上に表示され、数字はまだ読んでいない返信の数です。"
+      "text": "同僚をタップすると会話できます。数字はまだ読んでいない返信の数です。"
     },
     "notizenApp": {
       "titel": "メモ",

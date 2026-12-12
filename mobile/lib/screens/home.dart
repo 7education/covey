@@ -27,13 +27,15 @@ import 'office_space.dart';
 import 'review.dart';
 import 'suggestions.dart';
 import 'settings.dart';
+import 'inbox_space.dart';
 import 'team_space.dart';
 import 'thread.dart';
 import '../tour.dart';
 
-/// Two spaces — Team and Notes — and a floating capsule between them, with
-/// the + for capturing beside it (the iOS 26 tab bar and its accessory).
-/// Without the team surface only Notes remains: the app is a notetaker then,
+/// The spaces — Inbox, Team and Notes — and a floating capsule between them,
+/// with the + for capturing beside it (the iOS 26 tab bar and its accessory).
+/// The inbox (#794) comes first: what waits for the person, and nothing
+/// else. Without the team surface only Notes remains: the app is a notetaker then,
 /// not a notice about a setting (#336). On a wide window the capsule becomes
 /// a sidebar, the way Arc keeps its spaces, and what is opened stands beside
 /// the list (#334).
@@ -73,6 +75,10 @@ class _HomeScreenState extends State<HomeScreen> {
   NotesView _notesView = NotesView.list;
 
   int _space = 0;
+
+  /// Whether the person picked a space, or something took them to one: the
+  /// first read of the inbox then no longer decides where the app opens.
+  bool _placed = false;
   Me? _me;
   AppLifecycleListener? _lifecycle;
   Object? _meError;
@@ -84,8 +90,27 @@ class _HomeScreenState extends State<HomeScreen> {
   /// a phone the detail is pushed instead, and these stay null.
   Widget? _thread, _note;
 
-  /// Where Notes stands among the spaces: last, after Team and the office.
-  int get _notesIndex => (_me?.teamSurface ?? false) ? (officeSpace ? 2 : 1) : 0;
+  /// Where Notes stands among the spaces: last, after the inbox (#794), Team
+  /// and the office. Without the team surface the app is the notetaker
+  /// (#336): notes alone.
+  int get _notesIndex => (_me?.teamSurface ?? false) ? (officeSpace ? 3 : 2) : 0;
+
+  /// Where Team stands: after the inbox.
+  static const _teamIndex = 1;
+
+  /// The first read of the inbox decides where the app opens (#794): on the
+  /// inbox when something waits, otherwise on Team — unless the person has
+  /// gone somewhere meanwhile.
+  void _inboxRead(int open) {
+    if (_placed || !mounted) return;
+    _placed = true;
+    if (open == 0 && _space == 0) setState(() => _space = _teamIndex);
+  }
+
+  void _select(int i) => setState(() {
+    _placed = true;
+    _space = i;
+  });
 
   /// The detail of the space on screen.
   Widget? get _detail => _space == _notesIndex ? _note : _thread;
@@ -191,6 +216,7 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() {
         if (note) {
           _note = detail;
+          _placed = true;
           _space = _notesIndex;
         } else {
           _thread = detail;
@@ -289,7 +315,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
     if (kind == null || !mounted) return;
-    setState(() => _space = notesIndex);
+    _select(notesIndex);
     void reload() => _notes.currentState?.reload();
     if (kind == 'suggestions') {
       await Navigator.of(context).push<void>(
@@ -375,6 +401,23 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     final actions = isWide ? const <Widget>[] : [account];
     final spaces = <({IconData icon, String label, Widget body})>[
+      // Everything that waits for the person (#794): the agents' approvals
+      // and open points, the workflows' approvals (#748) and the
+      // applications (#792), first among the spaces.
+      if (me.teamSurface)
+        (
+          icon: AppIcons.inbox.of(context),
+          label: context.t('mobile.eingang'),
+          body: InboxSpace(
+            api: widget.api,
+            me: me,
+            onOpen: _openThread,
+            onRead: _inboxRead,
+            actions: actions,
+            bottomClearance: isWide ? 24 : capsuleClearance,
+            compact: isWide,
+          ),
+        ),
       if (me.teamSurface)
         (
           icon: AppIcons.team.of(context),
@@ -421,11 +464,24 @@ class _HomeScreenState extends State<HomeScreen> {
     final space = _space.clamp(0, spaces.length - 1);
     final notesIndex = spaces.length - 1;
     // The office takes the width, as on the web (#390); -1 without the team surface.
-    final officeIndex = me.teamSurface && officeSpace ? 1 : -1;
+    final officeIndex = me.teamSurface && officeSpace ? 2 : -1;
     final body = IndexedStack(index: space, children: [for (final s in spaces) s.body]);
     final capsule = [for (final s in spaces) (icon: s.icon, label: s.label)];
     // What the tour points at (#402), in the order of `spaces`.
-    final anker = <String?>[if (me.teamSurface) 'team', if (me.teamSurface && officeSpace) null, 'notes'];
+    final anker = <String?>[
+      if (me.teamSurface) 'inbox',
+      if (me.teamSurface) 'team',
+      if (me.teamSurface && officeSpace) null,
+      'notes',
+    ];
+    final inboxIndex = me.teamSurface ? 0 : -1;
+    final teamIndex = me.teamSurface ? _teamIndex : -1;
+    // The inbox counts what waits (#794), Team what is unread (#393).
+    ValueListenable<int>? badge(int i) => i == inboxIndex
+        ? inboxOpen
+        : i == teamIndex
+        ? unreadTotal
+        : null;
 
     if (isWide) {
       return Scaffold(
@@ -433,13 +489,11 @@ class _HomeScreenState extends State<HomeScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _Sidebar(
-              // The team carries the unread count (#393).
               spaces: [
-                for (var i = 0; i < spaces.length; i++)
-                  (icon: spaces[i].icon, label: spaces[i].label, badge: me.teamSurface && i == 0 ? unreadTotal : null),
+                for (var i = 0; i < spaces.length; i++) (icon: spaces[i].icon, label: spaces[i].label, badge: badge(i)),
               ],
               selected: space,
-              onSelect: (i) => setState(() => _space = i),
+              onSelect: _select,
               onAdd: () => _capture(notesIndex),
               account: account,
               anker: anker,
@@ -448,7 +502,11 @@ class _HomeScreenState extends State<HomeScreen> {
             // The panes right of the sidebar are clear of the traffic lights.
             // The table and the board of the notes take the width (#373); an
             // open note stands beside them.
-            if ((space == notesIndex && _notesView != NotesView.list) || space == officeIndex) ...[
+            // The inbox takes the width; a thread opened from it stands
+            // beside it.
+            if ((space == notesIndex && _notesView != NotesView.list) ||
+                space == officeIndex ||
+                space == inboxIndex) ...[
               Expanded(child: LightsInset(left: 0, child: body)),
               if (_detail != null) ...[
                 const VerticalDivider(width: 0.6),
@@ -493,10 +551,11 @@ class _HomeScreenState extends State<HomeScreen> {
               child: SpaceCapsule(
                 spaces: capsule,
                 selected: space,
-                onSelect: (i) => setState(() => _space = i),
+                onSelect: _select,
                 onAdd: () => _capture(notesIndex),
                 addLabel: context.t('mobile.neu'),
                 anker: anker,
+                badges: [for (var i = 0; i < spaces.length; i++) badge(i)],
               ),
             ),
           ),

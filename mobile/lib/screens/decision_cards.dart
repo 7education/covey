@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import '../api.dart';
 import '../chat_text.dart';
 import '../i18n.dart';
+import '../icons.dart';
 import '../live.dart';
 import '../models.dart';
 import '../theme.dart';
@@ -31,8 +32,9 @@ const _restrictedRoles = {'org_admin', 'platform_admin', 'security'};
 bool mayDecide(Me me) => _decidingRoles.contains(me.role);
 
 /// Controlling decides costs, nothing else (as the web's inbox): it sees the
-/// approvals, not the open points of a review.
-bool showsEntry(Me me, InboxEntry e) => e.type == 'approval' || me.role != 'controlling';
+/// approvals, not the open points of a review. A question (#797) the server
+/// lists is one this seat may answer, whatever its role.
+bool showsEntry(Me me, InboxEntry e) => e.type == 'approval' || e.type == 'question' || me.role != 'controlling';
 
 /// What a failed decision says. A 403 is the instance refusing this seat; a
 /// 409 on an open point is a configuration that changed since the draft —
@@ -113,7 +115,10 @@ class _DecisionPanelState extends State<DecisionPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final shown = _open.where((e) => showsEntry(widget.me, e) && !widget.inThread.contains(e.id)).toList();
+    // An open question stands in the thread as the agent's question already.
+    final shown = _open
+        .where((e) => e.type != 'question' && showsEntry(widget.me, e) && !widget.inThread.contains(e.id))
+        .toList();
     if (shown.isEmpty) return const SizedBox.shrink();
     final c = context.colors;
     return ConstrainedBox(
@@ -153,7 +158,7 @@ class _DecisionPanelState extends State<DecisionPanel> {
                               entry: e,
                               onDecided: () => _decided(e),
                             )
-                          : _Plain(entry: e),
+                          : PlainEntryCard(entry: e),
                     ),
                 ],
               ),
@@ -225,10 +230,115 @@ class _Note extends StatelessWidget {
   );
 }
 
+/// An agent's open question (#797), answered in place: the task, the question
+/// in full, and a field whose text goes to POST /tasks/{id}/reply. The thread
+/// with the context is one tap away on the agent's line above the card.
+class QuestionCard extends StatefulWidget {
+  const QuestionCard({super.key, required this.api, required this.entry, required this.onAnswered});
+
+  final CoveyApi api;
+  final InboxEntry entry;
+  final VoidCallback onAnswered;
+
+  @override
+  State<QuestionCard> createState() => _QuestionCardState();
+}
+
+class _QuestionCardState extends State<QuestionCard> {
+  final _text = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    final text = _text.text.trim();
+    final q = widget.entry.question;
+    if (text.isEmpty || _busy || q == null) return;
+    final strings = Strings.of(context);
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.api.reply(q.taskId.isNotEmpty ? q.taskId : widget.entry.id, text);
+      if (!mounted) return;
+      widget.onAnswered();
+    } catch (e) {
+      if (!mounted) return;
+      setState(
+        () => _error = e is ApiException && e.status == 403
+            ? strings.t('mobile.darfNichtAntworten')
+            : e is ApiException
+            ? e.message
+            : '$e',
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final q = widget.entry.question;
+    return _Frame(
+      kind: context.t('inbox.type.question'),
+      title: q?.taskTitle.isNotEmpty == true ? q!.taskTitle : widget.entry.title,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: SelectableText(q?.text ?? '', style: context.type.bodyLarge),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: TextField(
+                key: ValueKey('question-reply:${widget.entry.id}'),
+                controller: _text,
+                enabled: !_busy,
+                minLines: 1,
+                maxLines: 5,
+                textCapitalization: TextCapitalization.sentences,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  hintText: context.t('chat.placeholderAnswer'),
+                  isDense: true,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            SizedBox.square(
+              dimension: 44,
+              child: IconButton.filled(
+                key: ValueKey('question-send:${widget.entry.id}'),
+                onPressed: _busy || _text.text.trim().isEmpty ? null : _send,
+                style: IconButton.styleFrom(backgroundColor: c.textPrimary, foregroundColor: c.surface2),
+                icon: _busy
+                    ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    : Icon(AppIcons.send.of(context)),
+                tooltip: context.t('chat.answer'),
+              ),
+            ),
+          ],
+        ),
+        if (_error != null) _Note(_error!, danger: true),
+      ],
+    );
+  }
+}
+
 /// An entry the app has no card for (a kind newer than the app): its title,
 /// and the web decides.
-class _Plain extends StatelessWidget {
-  const _Plain({required this.entry});
+class PlainEntryCard extends StatelessWidget {
+  const PlainEntryCard({super.key, required this.entry});
 
   final InboxEntry entry;
 
@@ -566,49 +676,164 @@ class _ProposalCardViewState extends State<ProposalCardView> with _Deciding {
   }
 }
 
-/// A workflow's approval step put to the person (#564): the question, and
-/// one button per option. GET /workflows/mine lists only the steps that name
-/// the person, so the buttons are offered; the server still checks.
+/// A workflow's approval step put to the person (#564), in the app's
+/// inbox (#748, #794): the case, the question, the step and since when
+/// it waits, then one button per option. GET /workflows/mine lists only the
+/// steps that name the person, so the buttons are offered; the server still
+/// checks. Once decided the card says what was chosen until the list is read
+/// again ([decided]).
 class WorkflowDecisionCard extends StatefulWidget {
-  const WorkflowDecisionCard({super.key, required this.api, required this.decision, this.onDecided});
+  const WorkflowDecisionCard({
+    super.key,
+    required this.api,
+    required this.decision,
+    this.decided,
+    this.onDecided,
+    this.showWorkflow = false,
+  });
 
   final CoveyApi api;
   final WorkflowDecision decision;
-  final VoidCallback? onDecided;
+
+  /// Names the workflow in the card's top line: in the inbox (#794) the
+  /// approvals of all workflows share one group.
+  final bool showWorkflow;
+  final String? decided;
+  final ValueChanged<String>? onDecided;
 
   @override
   State<WorkflowDecisionCard> createState() => _WorkflowDecisionCardState();
 }
 
 class _WorkflowDecisionCardState extends State<WorkflowDecisionCard> with _Deciding {
-  String? _chosen;
-
   Future<void> _decide(String option) async {
     final d = widget.decision;
     if (await decide(() => widget.api.decideWorkflow(d.workflow, d.run, option))) {
-      if (mounted) setState(() => _chosen = option);
-      widget.onDecided?.call();
+      widget.onDecided?.call(option);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final c = context.colors;
     final d = widget.decision;
     final question = d.question.isNotEmpty ? d.question : (d.title.isNotEmpty ? d.title : d.caseRef);
-    return _Frame(
-      kind: [context.t('workflows.chat.kindApproval'), if (d.caseRef.isNotEmpty) d.caseRef].join(' · '),
-      title: question,
-      children: [
-        _Note([d.name, if (d.step.isNotEmpty) d.step].join(' · ')),
-        if (_chosen != null)
-          _Note(context.t('workflows.chat.decidedAs', args: {'choice': _chosen}))
-        else if (!refused)
-          _buttons(context, [
-            for (final o in d.options)
-              OutlinedButton(style: _secondary(context), onPressed: busy ? null : () => _decide(o), child: Text(o)),
-          ]),
-        if (error != null) _Note(error!, danger: true),
-      ],
+    final workflow = d.name.isEmpty ? d.workflow : d.name;
+    final caseLine = [
+      if (widget.showWorkflow && workflow.isNotEmpty) workflow,
+      if (d.caseRef.isNotEmpty) d.caseRef,
+      if (d.title.isNotEmpty && d.title != question) d.title,
+    ].join(' · ');
+    final since = d.since;
+    final chosen = widget.decided;
+    return AnimatedOpacity(
+      duration: const Duration(milliseconds: 200),
+      opacity: chosen == null ? 1 : 0.6,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(18)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (caseLine.isNotEmpty || since != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        caseLine,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.type.labelMedium?.copyWith(color: c.textSecondary),
+                      ),
+                    ),
+                    if (since != null)
+                      Text(
+                        context.t('mobile.freigabeSeit', args: {'when': _since(context, since)}),
+                        style: context.type.labelSmall?.copyWith(
+                          color: c.textMuted,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            Text(question, style: context.type.titleMedium),
+            if (d.step.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  context.t('mobile.freigabeSchritt', args: {'step': d.step}),
+                  style: context.type.bodySmall?.copyWith(color: c.textSecondary),
+                ),
+              ),
+            if (chosen != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Row(
+                  children: [
+                    Icon(Icons.check_rounded, size: 18, color: c.textAccent),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        context.t('workflows.chat.decidedAs', args: {'choice': chosen}),
+                        style: context.type.bodyMedium,
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else if (!refused && d.options.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                // Two options share the row in equal parts — big targets for
+                // a thumb; more wrap at their natural width, so no label is
+                // cut.
+                child: d.options.length <= 2
+                    ? Row(
+                        children: [
+                          for (var i = 0; i < d.options.length; i++) ...[
+                            if (i > 0) const SizedBox(width: 8),
+                            Expanded(
+                              child: OutlinedButton(
+                                style: _secondary(context),
+                                onPressed: busy ? null : () => _decide(d.options[i]),
+                                child: Text(d.options[i], maxLines: 1, overflow: TextOverflow.ellipsis),
+                              ),
+                            ),
+                          ],
+                        ],
+                      )
+                    : Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final o in d.options)
+                            OutlinedButton(
+                              style: _secondary(context),
+                              onPressed: busy ? null : () => _decide(o),
+                              child: Text(o),
+                            ),
+                        ],
+                      ),
+              ),
+            if (error != null) _Note(error!, danger: true),
+          ],
+        ),
+      ),
     );
   }
+}
+
+/// Today the time, this week the weekday, before that the date — as the
+/// chat lists say when (#747).
+String _since(BuildContext context, DateTime at) {
+  final lang = Strings.of(context).language;
+  final local = at.toLocal();
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  if (!local.isBefore(today)) return DateFormat.Hm(lang).format(local);
+  if (!local.isBefore(today.subtract(const Duration(days: 6)))) return DateFormat.E(lang).format(local);
+  return DateFormat.MMMd(lang).format(local);
 }

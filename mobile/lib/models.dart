@@ -165,6 +165,7 @@ class InboxEntry {
     this.taskId,
     this.approval,
     this.item,
+    this.question,
   });
 
   factory InboxEntry.fromJson(Map<String, dynamic> j) => InboxEntry(
@@ -182,6 +183,9 @@ class InboxEntry {
         ? ApprovalInfo.fromJson(j['approval'] as Map<String, dynamic>)
         : null,
     item: j['item'] is Map<String, dynamic> ? ReviewItem.fromJson(j['item'] as Map<String, dynamic>) : null,
+    question: j['question'] is Map<String, dynamic>
+        ? InboxQuestion.fromJson(j['question'] as Map<String, dynamic>)
+        : null,
   );
 
   final String type;
@@ -196,6 +200,27 @@ class InboxEntry {
   final String? taskId;
   final ApprovalInfo? approval;
   final ReviewItem? item;
+
+  /// An agent's open question (#797), for `type == 'question'`.
+  final InboxQuestion? question;
+}
+
+/// An agent's open question (#797): its task stands blocked until a person
+/// answers with POST /tasks/{id}/reply.
+class InboxQuestion {
+  InboxQuestion({required this.taskId, required this.taskTitle, required this.text, this.askedAt});
+
+  factory InboxQuestion.fromJson(Map<String, dynamic> j) => InboxQuestion(
+    taskId: j['task_id'] as String? ?? '',
+    taskTitle: j['task_title'] as String? ?? '',
+    text: j['text'] as String? ?? '',
+    askedAt: _time(j['asked_at']),
+  );
+
+  final String taskId;
+  final String taskTitle;
+  final String text;
+  final DateTime? askedAt;
 }
 
 /// A guard rail's approval (spec/06): the action an agent waits to do, with
@@ -922,4 +947,102 @@ class Membership {
   final String orgId;
   final String orgName;
   final String role;
+}
+
+/// One access a draft asks for, and whether it would work today (#792).
+class ApplicationAccess {
+  ApplicationAccess({required this.system, this.label = '', this.scopes = const [], this.credentials = ''});
+
+  factory ApplicationAccess.fromJson(Map<String, dynamic> j) => ApplicationAccess(
+    system: j['system'] as String? ?? '',
+    label: j['label'] as String? ?? '',
+    scopes: _strings(j['scopes']),
+    credentials: j['credentials'] as String? ?? '',
+  );
+
+  final String system;
+  final String label;
+  final List<String> scopes;
+
+  /// The server's word: `not needed`, `in place`, `provisioned on hire`,
+  /// `missing`, `not enabled`.
+  final String credentials;
+}
+
+/// A draft waiting to be hired — an application (GET /applications, #792):
+/// what the person needs to decide it, and whether its accesses would work
+/// today. The names of missing secrets only, never a value.
+class Application {
+  Application({
+    required this.id,
+    required this.slug,
+    required this.displayName,
+    this.jobTitle = '',
+    this.department = '',
+    this.budgetUsd = 0,
+    this.draftedBy = '',
+    this.accesses = const [],
+    this.ready = true,
+    this.missingSecrets = const [],
+    this.unavailable = const [],
+    this.createdAt,
+  });
+
+  factory Application.fromJson(Map<String, dynamic> j) {
+    final by = j['drafted_by'];
+    var draftedBy = '';
+    if (by is Map<String, dynamic>) {
+      draftedBy = (by['agent_name'] as String? ?? '').isNotEmpty
+          ? by['agent_name'] as String
+          : by['human_name'] as String? ?? '';
+    }
+    return Application(
+      id: j['id'] as String? ?? '',
+      slug: j['slug'] as String? ?? '',
+      displayName: j['display_name'] as String? ?? '',
+      jobTitle: j['job_title'] as String? ?? '',
+      department: j['department_name'] as String? ?? '',
+      budgetUsd: (j['budget_usd'] as num? ?? 0).toDouble(),
+      draftedBy: draftedBy,
+      accesses: [
+        for (final a in (j['accesses'] as List? ?? const []))
+          if (a is Map<String, dynamic>) ApplicationAccess.fromJson(a),
+      ],
+      ready: j['ready'] as bool? ?? true,
+      missingSecrets: _strings(j['missing_secrets']),
+      unavailable: _strings(j['unavailable_systems']),
+      createdAt: _time(j['created_at']),
+    );
+  }
+
+  final String id;
+  final String slug;
+  final String displayName;
+  final String jobTitle;
+  final String department;
+  final double budgetUsd;
+
+  /// Who drafted it, when recorded: the drafting agent's name or the
+  /// person's; empty when nothing is known.
+  final String draftedBy;
+  final List<ApplicationAccess> accesses;
+  final bool ready;
+  final List<String> missingSecrets;
+  final List<String> unavailable;
+  final DateTime? createdAt;
+}
+
+/// One id's outcome of a batch hire or rejection (#792).
+class ApplicationResult {
+  ApplicationResult({required this.id, required this.ok, this.error = ''});
+
+  factory ApplicationResult.fromJson(Map<String, dynamic> j) => ApplicationResult(
+    id: j['id'] as String? ?? '',
+    ok: j['ok'] as bool? ?? false,
+    error: j['error'] as String? ?? '',
+  );
+
+  final String id;
+  final bool ok;
+  final String error;
 }

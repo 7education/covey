@@ -15,6 +15,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -52,6 +53,8 @@ func main() {
 
 	var err error
 	switch os.Args[1] {
+	case "home", "gate", "engine", "idle":
+		err = runner.HomeHelper(ctx, os.Args[1])
 	case "register":
 		err = runRegister(ctx, os.Args[2:], log)
 	case "run":
@@ -260,6 +263,27 @@ func runRun(ctx context.Context, args []string, log *slog.Logger) error {
 		defer closeEgress()
 	}
 	node := runner.NewNode(me.RunnerID, me.OrgID, docker, log)
+	switch os.Getenv("COVEY_RUNNER_PROVIDER") {
+	case "", "docker":
+	case "kubernetes":
+		if cfg.Egress.Disabled || cfg.Egress.mode() != "proxy" || cfg.Egress.ListenAddr != ":8495" || len(cfg.Images) == 0 {
+			return fmt.Errorf("Kubernetes requires enforced proxy :8495 and an image allowlist")
+		}
+		if err := runner.NewKubernetesNode(node, os.Getenv("COVEY_HELPER_IMAGE")); err != nil {
+			return err
+		}
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /metrics", node.KubeMetrics)
+		srv := &http.Server{Addr: ":9090", Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+		defer srv.Close()
+		go func() {
+			if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Error("metrics", "err", err)
+			}
+		}()
+	default:
+		return fmt.Errorf("unknown runner provider")
+	}
 	node.Tags = cfg.Tags
 	node.Images = cfg.Images
 	node.MaxSandboxes = cfg.MaxSandboxes

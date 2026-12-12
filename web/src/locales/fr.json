@@ -64,12 +64,12 @@
     "templates": "Modèles",
     "org": "Organigramme",
     "costs": "Coûts",
-    "setup": "Mise en place",
-    "control": "Contrôle",
-    "guardrails": "Garde-fous",
-    "secrets": "Secrets",
-    "targets": "Systèmes cibles",
-    "egress": "Sortie réseau",
+    "setup": "Outils",
+    "control": "Sécurité",
+    "guardrails": "Règles",
+    "secrets": "Identifiants",
+    "targets": "Systèmes connectés",
+    "egress": "Accès internet",
     "platform": "Plateforme",
     "users": "Utilisateurs",
     "organizations": "Organisations",
@@ -77,20 +77,21 @@
     "logout": "Se déconnecter",
     "userMenu": "Menu utilisateur",
     "profile": "Profil et réglages",
-    "audit": "Audit",
-    "requests": "Requêtes",
+    "audit": "Journal",
+    "requests": "Trafic",
     "skills": "Compétences",
     "voices": "Voix",
     "setupPage": "Mise en place",
     "inbox": "Boîte de réception",
-    "administrationSection": "Administration",
-    "administration": "Organisation",
+    "administrationSection": "Organisation",
+    "administration": "Paramètres",
     "approvals": "Validations",
     "infrastructure": "Infrastructure",
     "apps": "App covey",
     "helpShort": "Aide",
     "menu": "Menu",
-    "workflows": "Workflows"
+    "workflows": "Workflows",
+    "members": "Membres"
   },
   "costs": {
     "title": "Coût et jetons",
@@ -237,7 +238,7 @@
     }
   },
   "audit": {
-    "title": "Audit",
+    "title": "Journal",
     "count": "{{count}} entrées",
     "lead": "Ce que des humains ont fait à la plateforme — le pendant de l'enregistrement, qui montre les agents. On y trouve qui a touché quoi et quand ; les contenus sont délibérément absents, car des valeurs secrètes y atterriraient.",
     "searchPlaceholder": "Rechercher (chemin, personne, méthode)",
@@ -382,6 +383,10 @@
     "slug": "Slug",
     "budget": "Budget",
     "guided": {
+      "configRole": "Rôle",
+      "configResponsibilities": "Responsabilités",
+      "configOrganisation": "Organisation",
+      "configSupervisor": "Responsable : {{name}}. Adressez-lui les questions à escalader.",
       "step": {
         "who": "Qui",
         "job": "Mission",
@@ -427,7 +432,13 @@
     "colSlug": "Slug",
     "colEngine": "Moteur",
     "colBudget": "Budget",
-    "colState": "État"
+    "colState": "État",
+    "selectApplications": "Sélectionner",
+    "hireSelected": "Embaucher la sélection ({{count}})",
+    "hireSelectedResult": "{{ok}} embauchés, {{failed}} non embauchés",
+    "selectApplication": "Sélectionner {{name}}",
+    "selectCancel": "Annuler",
+    "notReady": "pas prêt : {{why}}"
   },
   "agent": {
     "notFound": "Agent introuvable.",
@@ -509,7 +520,11 @@
       "runs": "Exécutions du LLM",
       "budget": "Budget",
       "noCap": "sans plafond",
-      "cached": "dont {{n}} depuis le cache"
+      "cached": "dont {{n}} depuis le cache",
+      "budgetSpent": "{{spent}} sur {{cap}}",
+      "budgetSpentMonth": "{{spent}} sur {{cap}} ce mois-ci",
+      "perMonth": "par mois",
+      "resumesOn": "reprend le {{date}}"
     },
     "backlog": {
       "newTask": "Nouvelle tâche",
@@ -525,6 +540,11 @@
       "editColumns": "Modifier les colonnes",
       "doneEditing": "Terminé",
       "noStageColumn": "Sans étape",
+      "stageNames": {
+        "backlog": "Backlog",
+        "inProgress": "En cours",
+        "done": "Terminé"
+      },
       "empty": "Le backlog est vide.",
       "archived": "archivée",
       "waitingOn": "en attente de {{key}}",
@@ -548,6 +568,8 @@
       "originAgent": "créée par {{slug}}",
       "originHeartbeat": "battement",
       "parentTask": "tâche parente",
+      "redactedTitle": "Tâche issue d'une conversation",
+      "redactedHint": "Cette tâche vient d'une conversation dont vous n'êtes pas membre. Son texte et son résultat restent réservés aux membres de la conversation.",
       "cost": "Coût",
       "costHint": "Ce que l'exécution de cette tâche a coûté jusqu'ici — d'après {{n}} écritures",
       "costEntries": "d'après {{n}} écritures",
@@ -577,8 +599,8 @@
       "emptyAll": "Pas encore d'enregistrement."
     },
     "heartbeat": {
-      "desc": "Tâches récurrentes issues de HEARTBEAT.md (onglet Config). Le plan de contrôle crée automatiquement les exécutions en retard comme tâches du backlog — la frise montre les 24 prochaines heures. Les heures sont celles du serveur.",
-      "noHeartbeats": "Aucun battement défini. Dans l'onglet Config, ajoutez un fichier HEARTBEAT.md, p. ex. - alle: 30m titel: Relever la boîte aufgabe: … .",
+      "desc": "Tâches récurrentes issues de HEARTBEAT.md (onglet Comportement). Le plan de contrôle crée automatiquement les exécutions en retard comme tâches du backlog — la frise montre les 24 prochaines heures. Les heures sont celles du serveur.",
+      "noHeartbeats": "Aucun battement défini. Dans l'onglet Comportement, ajoutez un fichier HEARTBEAT.md, p. ex. - alle: 30m titel: Relever la boîte aufgabe: … .",
       "taskOpen": "Tâche ouverte",
       "taskOpenHint": "La tâche de l'exécution précédente n'est pas terminée — aucune nouvelle exécution ne sera créée d'ici là.",
       "lastRun": "dernière exécution il y a {{delta}}",
@@ -594,6 +616,10 @@
       "schedule_daily": "chaque jour à {{time}}",
       "onlyIf": "seulement si {{system}} annonce du travail",
       "onlyIfHint": "Avant chaque exécution, le plan de contrôle demande au système cible {{system}} s'il y a du travail (du courrier non lu, par exemple) — sinon l'exécution est passée sans réveiller l'agent.",
+      "window": "seulement {{window}}",
+      "windowHint": "Ne se déclenche qu'entre {{window}} ({{zone}}). En dehors, le heartbeat n'est pas dû ; le premier tick dans la plage le déclenche.",
+      "serverZone": "heure du serveur",
+      "outsideWindow": "Hors de la plage {{window}} — le premier tick dans la plage déclenche l'exécution.",
       "system": "Plateforme",
       "systemHint": "Battement par défaut de toute la plateforme (pas issu de HEARTBEAT.md) — à remplacer par agent avec une entrée de même titre dans HEARTBEAT.md.",
       "pausedWhileStopped": "en pause — l'agent est arrêté, le planificateur ne déclenche pas",
@@ -617,14 +643,11 @@
       "templateName": "Nom du modèle",
       "templateDesc": "Description (facultative)",
       "saveBtn": "Enregistrer",
-      "exportBundle": "Exporter en paquet",
-      "importBundle": "Importer un paquet (config seule)",
-      "importConfirm": "Écraser la config de cet agent à partir du paquet ? Seuls les fichiers de configuration sont appliqués (comme nouvelle version) — les données de profil, les secrets et les garde-fous restent inchangés.",
+      "exportBundle": "Exporter",
+      "importBundle": "Importer",
+      "importConfirm": "Remplacer la configuration de cet agent par celle du fichier ? Elle est enregistrée comme nouvelle version ; profil, identifiants et règles restent inchangés.",
       "importInvalidJson": "JSON invalide — ce n'est pas un paquet valide.",
-      "newVersion": "Enregistrer une nouvelle version",
       "cancel": "Annuler",
-      "versionInfo": "Config as code : chaque modification crée une nouvelle version{{version}}.",
-      "currentVersion": " — actuelle v{{v}}",
       "assist": {
         "title": "Assistant IA",
         "hint": "Décrivez ce que l'agent devrait faire, ou ce qui cloche dans son comportement. L'assistant propose des modifications de configuration sous forme de brouillon — elles ne prennent effet qu'une fois une nouvelle version enregistrée.",
@@ -634,6 +657,55 @@
         "apply": "Appliquer à {{file}}",
         "applied": "appliqué",
         "reset": "Nouvelle conversation"
+      },
+      "intro": "Ce que l'agent lit avant chaque travail. Chaque modification est enregistrée comme nouvelle version.",
+      "versionNow": "Version actuelle : {{v}}.",
+      "doc": {
+        "soul": {
+          "title": "Rôle et mission",
+          "desc": "Qui est l'agent, ce qu'il fait et comment il s'exprime.",
+          "placeholder": "Qui es-tu, quelle est ta mission, comment parles-tu, quelles sont tes limites ?"
+        },
+        "playbooks": {
+          "title": "Façon de travailler",
+          "desc": "Comment il traite les tâches courantes, étape par étape.",
+          "placeholder": "## Traiter une demande\n1. …"
+        },
+        "capabilities": {
+          "title": "Responsabilités",
+          "desc": "Ce dont il est chargé – et ce dont il ne l'est explicitement pas.",
+          "placeholder": "- Chargé de …\n- Pas chargé de …"
+        },
+        "org": {
+          "title": "Interlocuteurs",
+          "desc": "À qui il s'adresse quand quelque chose n'est pas clair.",
+          "placeholder": "Questions sur les factures : comptabilité …"
+        },
+        "heartbeat": {
+          "title": "Tâches récurrentes",
+          "desc": "Utilisez une ligne par tâche. Utilisez toutes-les: pour un intervalle ou quotidien: pour une heure fixe.",
+          "placeholder": "- toutes-les: 30m titre: Vérifier la boîte de réception tâche: Consultez les nouveaux messages."
+        }
+      },
+      "edit": "Modifier",
+      "add": "Ajouter",
+      "done": "Terminé",
+      "changed": "modifié",
+      "more": "Autres fichiers",
+      "moreDesc": "En texte, généralement gérés sur leur propre page : {{files}}",
+      "openThere": "Ouvrir",
+      "unsavedTitle": "Modifications non enregistrées",
+      "discard": "Annuler",
+      "saveVersion": "Enregistrer comme version {{v}}",
+      "share": "Modèle et partage",
+      "shareDesc": "Enregistrer la configuration comme modèle pour de nouveaux agents, ou la transmettre sous forme de fichier.",
+      "importOverwrite": "Remplacer",
+      "where": {
+        "access": "Les accès aux systèmes connectés, gérés sous « Tools & Skills ». Une modification ici s'y applique et requiert le rôle sécurité.",
+        "egress": "L'accès internet, géré sous « Accès internet ». Une modification ici s'y applique et requiert le rôle sécurité.",
+        "kpis": "Indicateurs pour le dossier de travail. L'agent ne les voit pas.",
+        "tone": "Le ton et le style auxquels ses textes sont mesurés.",
+        "other": "Un autre fichier de la configuration."
       }
     },
     "memory": {
@@ -771,7 +843,9 @@
       "savedOk": "{{key}} enregistré.",
       "agentOwn": "propre à l'agent",
       "noOwn": "Pas encore de secrets propres à l'agent.",
-      "delete": "Supprimer"
+      "delete": "Supprimer",
+      "provisioned": "créé par covey",
+      "provisionedHint": "covey a créé ce jeton à l'embauche de l'agent et le révoque lorsque l'agent est supprimé."
     },
     "settings": {
       "profile": "Profil",
@@ -803,7 +877,10 @@
       "recordingHint": "À quel point cet agent est enregistré. Ne peut qu'approfondir le plancher de l'organisation, jamais descendre en dessous. Captures d'écran uniquement en « complète ».",
       "budget": "Budget (USD)",
       "budgetPlaceholder": "0 = sans plafond",
-      "budgetHint": "Coupe-circuit au dépassement du budget — la tâche retourne au backlog.",
+      "budgetHint": "Une fois le budget épuisé, l’agent se met en pause et la tâche retourne au backlog. Avec un budget mensuel, il reprend le 1er du mois suivant.",
+      "budgetPeriod": "Période du budget",
+      "budgetLifetime": "au total",
+      "budgetMonth": "par mois",
       "warmSandbox": "Bac à sable chaud",
       "warmOn": "activé — le bac à sable reste vivant entre les exécutions",
       "warmOff": "désactivé — le bac à sable est éphémère",
@@ -858,7 +935,12 @@
         "oversightHint": "À quel point il est enregistré, ce qu'il peut dépenser, et quoi exporter en cas de doute."
       },
       "recordingRetention": "Conserver la transcription (jours)",
-      "recordingRetentionHint": "Vide = comme l'organisation. Un nombre ne fait que rallonger ; plus court que l'organisation est impossible. 0 = pour toujours."
+      "recordingRetentionHint": "Vide = comme l'organisation. Un nombre ne fait que rallonger ; plus court que l'organisation est impossible. 0 = pour toujours.",
+      "subSchedule": "Planning",
+      "subTrigger": "Déclencheurs",
+      "subBehaviour": "Comportement",
+      "subEgress": "Accès internet",
+      "subSecrets": "Identifiants"
     },
     "skills": {
       "desc": "Les capacités de cet agent — les siennes et celles liées depuis la bibliothèque. C'est exactement cette liste qui est écrite dans son répertoire personnel avant chaque exécution ; de chaque entrée, seule la description reste en permanence dans le contexte.",
@@ -899,6 +981,8 @@
       "undone": "annulé"
     },
     "lint": {
+      "ignoredHeartbeatSchedule": "Cette ligne ressemble à une planification, mais Covey n’a créé aucune tâche récurrente à partir de celle-ci.",
+      "ignoredHeartbeatScheduleHint": "Vérifiez les clés de planification et de titre et placez-les sur la même ligne. Exemple : - quotidien: 07:00 titre: Revue quotidienne.",
       "title": "Configuration : {{count}} constat(s)"
     },
     "performance": {
@@ -1007,7 +1091,8 @@
       "proposal": "Proposition",
       "finding": "Constat",
       "issue": "Incident",
-      "tool_request": "Demande d'outil"
+      "tool_request": "Demande d'outil",
+      "question": "Question"
     },
     "status": {
       "pending": "Ouvert",
@@ -1016,7 +1101,9 @@
       "expired": "Expiré",
       "accepted": "Accepté",
       "rejected": "Rejeté"
-    }
+    },
+    "agentAsks": "L'agent attend votre réponse.",
+    "answerInThread": "Répondre dans la conversation"
   },
   "improvements": {
     "by": "de {{name}} ·",
@@ -1035,14 +1122,19 @@
     "appliedAs": "Appliquée en version {{v}}"
   },
   "guardrails": {
-    "title": "Garde-fous",
-    "subtitle": "appliqués centralement, en fail-closed",
+    "title": "Règles",
+    "subtitle": "Des limites valables pour tous les agents — et qu'ils ne peuvent pas contourner",
     "desc": "Les règles s'appliquent en dehors du moteur — au courtier et dans la couche outils. Une portée plus étroite peut resserrer une règle ; une règle globale d'interdiction ne peut jamais être desserrée. Les règles en pause sont conservées mais ne s'appliquent pas.",
     "noneByDefault": "Aucune règle définie — par défaut, le courtier reste en fail-closed.",
     "paused": "en pause",
     "ruleType": "Type de règle",
     "pattern": "Motif",
     "cap": "Plafond (USD)",
+    "period": "Période",
+    "periods": {
+      "lifetime": "au total",
+      "month": "par mois"
+    },
     "scope": "S'applique à",
     "allAgents": "tous les agents (global)",
     "onlyAgent": "seulement {{name}}",
@@ -1241,6 +1333,16 @@
       "org": "À tout collègue de l'organisation",
       "department": "Seulement aux collègues de son propre service",
       "adminOnly": "Seul un administrateur de l'organisation modifie ce réglage."
+    },
+    "accessProvisioning": {
+      "title": "Provisionnement automatique des accès",
+      "hint": "Activé : lors de l'embauche d'un agent, covey crée son propre jeton dans chaque système de son ACCESS.md qui le permet (GitLab : un jeton d'accès de groupe, Reporter pour les portées en lecture seule, Developer pour write ou comment — jamais plus), l'enregistre comme secret propre à l'agent et le renouvelle avant son expiration. La suppression de l'agent révoque le jeton ; l'arrêt, non. Un agent qui a déjà son propre jeton n'est pas touché. Chaque système nécessite des secrets d'organisation, listés ci-dessous.",
+      "off": "Désactivé — les jetons sont créés à la main",
+      "on": "Activé — covey crée et révoque les jetons des agents",
+      "noSystems": "Aucun système cible activé ne prend en charge le provisionnement automatique.",
+      "needs": "nécessite",
+      "ready": "prêt",
+      "missing": "manquant : {{keys}}"
     }
   },
   "orgs": {
@@ -1284,10 +1386,24 @@
     "noDirect": "aucun",
     "supervisedAgents": "agents supervisés",
     "noAgents": "aucun",
-    "readOnlyHint": "Les profils des autres personnes sont gérés par un administrateur sous « Utilisateurs ».",
+    "readOnlyHint": "Les profils des autres personnes sont gérés par l'administration sous « Membres ».",
     "photoChange": "Changer la photo",
     "photoRemove": "Supprimer la photo",
-    "photoFailed": "La photo n’a pas pu être enregistrée. JPEG et PNG jusqu’à 12 Mo."
+    "photoFailed": "La photo n’a pas pu être enregistrée. JPEG et PNG jusqu’à 12 Mo.",
+    "access": "Rôle et accès",
+    "roleChange": "Modifier",
+    "roleSave": "Enregistrer le rôle",
+    "roleHint": "Le nouveau rôle s'applique aussitôt, y compris aux sessions en cours.",
+    "ownRole": "Votre propre rôle est modifié par un autre administrateur.",
+    "passwordTitle": "Mot de passe",
+    "passwordHint": "Un nouveau mot de passe déconnecte la personne partout.",
+    "ownPassword": "Modifiez votre propre mot de passe plus bas.",
+    "removeTitle": "Retirer de l'organisation",
+    "removeHint": "La personne perd aussitôt l'accès à cette organisation.",
+    "openOrgChart": "Voir dans l'organigramme",
+    "current": "Actuel",
+    "accessDesc": "Ce que cette personne peut faire dans cette organisation.",
+    "profileDesc": "Ce que les agents savent de cette personne pour s'adresser à la bonne."
   },
   "runtimes": {
     "title": "Moteurs",
@@ -1365,8 +1481,8 @@
     }
   },
   "secrets": {
-    "title": "Secrets",
-    "subtitle": "chiffrés en AES-GCM dans Postgres",
+    "title": "Identifiants",
+    "subtitle": "Mots de passe et clés avec lesquels vos agents se connectent — stockés chiffrés",
     "noAccess": "Votre rôle ({{role}}) n'a pas accès au coffre à secrets.",
     "desc": "Les secrets commencent comme de simples variables (noms de serveurs, URL) et restent lisibles. Marquez jetons et mots de passe comme sensibles — la valeur devient alors en écriture seule et n'est plus jamais lisible par l'API ; seuls les premiers caractères servent d'indice de reconnaissance.",
     "key": "Clé",
@@ -1739,7 +1855,7 @@
     "importSkipped": "ignoré : {{what}}"
   },
   "targets": {
-    "title": "Systèmes cibles",
+    "title": "Systèmes connectés",
     "subtitle": "Ce dans quoi vos agents travaillent — depuis la boutique, connecté par vous, ou livré avec covey",
     "desc": "Les systèmes cibles sont des greffons. La plupart viennent de la boutique : un catalogue depuis lequel vous installez, sans déploiement et sans nouvelle version de covey. Seul ce qui exige vraiment du code est compilé dedans — protocoles au-delà de REST, flux OAuth, travail à l'intérieur du bac à sable. Un système REST à vous se connecte sous forme de manifeste JSON.",
     "noAccess": "Votre rôle ({{role}}) peut consulter les systèmes cibles mais pas les gérer.",
@@ -1839,11 +1955,32 @@
     },
     "tabAvailable": "Disponibles",
     "toAvailable": "Vers les disponibles",
-    "kindWasm": "Code (wasm)"
+    "kindWasm": "Code (wasm)",
+    "githubApp": {
+      "title": "GitHub App",
+      "desc": "Au lieu d'enregistrer un jeton, connectez une GitHub App : covey crée lui-même les jetons d'accès, rien n'expire et personne n'a besoin d'un compte bot.",
+      "connectShared": "Connecter avec GitHub",
+      "connectSharedHint": "Installe l'App de covey sur les dépôts que vous choisissez ; vos agents apparaissent comme {{bot}}.",
+      "createOwn": "Créer sa propre GitHub App",
+      "createOwnHint": "Une App de votre organisation avec son propre nom (p. ex. acme-agents[bot]). GitHub transmet la clé directement à covey ; personne ne la copie.",
+      "githubOrg": "Organisation GitHub (vide = compte personnel)",
+      "appName": "Nom de l'App",
+      "create": "Créer sur GitHub",
+      "connected": "Connecté en tant que {{bot}} · {{account}}",
+      "notInstalled": "L'App {{app}} est créée mais pas encore installée.",
+      "install": "Installer",
+      "disconnect": "Déconnecter",
+      "orToken": "Ou enregistrez plutôt un jeton ci-dessous :",
+      "noSite": "Nécessite une adresse de site (COVEY_SITE_URL) pour que GitHub puisse vous renvoyer.",
+      "outcomeConnected": "GitHub est connecté.",
+      "outcomeRequested": "Installation demandée : un propriétaire de l'organisation GitHub doit encore l'approuver.",
+      "outcomeError": "La connexion à GitHub a échoué :",
+      "routingHint": "Tous les agents partagent le nom de l'App. Adressez-vous à l'un d'eux avec le label agent:<slug> ou un commentaire /covey <slug> ; les réponses reviennent à l'agent qui a écrit l'issue ou la pull request."
+    }
   },
   "egress": {
-    "title": "Sortie réseau",
-    "subtitle": "Trafic sortant des bacs à sable",
+    "title": "Accès internet",
+    "subtitle": "Les adresses internet que les agents peuvent joindre",
     "overview": "Vue d'ensemble",
     "templates": "Modèles",
     "allowed24h": "autorisées, 24 dernières heures",
@@ -1927,8 +2064,8 @@
     }
   },
   "requests": {
-    "title": "Requêtes",
-    "subtitle": "Trafic HTTP aux frontières",
+    "title": "Trafic",
+    "subtitle": "Ce qui a circulé entre covey et les systèmes connectés",
     "intro": "Chaque requête qu'un greffon de système cible envoie (sortante) et chaque webhook que covey reçoit (entrante) — les refusées comprises. L'enregistrement montre CE QU'un agent a fait ; ceci montre ce qui est réellement passé sur le fil. Données de diagnostic à courte rétention, pas une piste d'audit. Les identifiants sont masqués, les corps tronqués.",
     "disabled": "Le journal des requêtes est désactivé",
     "disabledHint": "Activez-le avec COVEY_REQUEST_LOG=true (la valeur par défaut) et redémarrez le processus.",
@@ -2003,21 +2140,33 @@
   },
   "users": {
     "title": "Utilisateurs",
-    "subtitle": "Personnes et rôles de cette organisation (RBAC)",
-    "desc": "Les rôles prennent effet immédiatement sur les sessions actives. Une réinitialisation de mot de passe déconnecte l'utilisateur partout. Le dernier org admin d'une organisation ne peut être ni supprimé ni rétrogradé.",
+    "desc": "Qui travaille dans cette organisation et ce que chaque personne peut faire. Un changement de rôle s'applique aussitôt.",
     "noAccess": "Votre rôle ({{role}}) n'a pas accès à la gestion des utilisateurs.",
     "email": "E-mail",
     "name": "Nom",
     "role": "Rôle",
     "password": "Mot de passe (8 caractères min.)",
-    "create": "Créer",
+    "create": "Ajouter",
     "profileHint": "Intitulé de poste, identités sur les plateformes et responsabilités se gèrent sur la page de profil de la personne, une fois celle-ci créée.",
-    "passwordReset": "Mot de passe",
-    "delete": "Supprimer",
+    "passwordReset": "Réinitialiser le mot de passe",
+    "delete": "Retirer",
     "cantDeleteSelf": "Votre propre compte ne peut pas être supprimé",
     "self": "— Vous",
     "newPasswordLabel": "Nouveau mot de passe (8 caractères min.) — déconnecte l'utilisateur partout",
-    "setPassword": "Définir"
+    "setPassword": "Définir",
+    "add": "Ajouter une personne",
+    "cancel": "Annuler",
+    "count": "{{count}} personnes",
+    "count_one": "Une personne",
+    "confirmDelete": "Vraiment retirer {{name}} ?",
+    "rolesHelp": "Que peut faire chaque rôle ?",
+    "roleDesc": {
+      "org_admin": "Gère l'organisation : membres, paramètres et tous les agents.",
+      "agent_owner": "Recrute des agents, les configure et travaille avec eux.",
+      "security": "Fixe les règles et l'accès internet, peut arrêter des agents et accorder des validations.",
+      "auditor": "Lit le journal et les comptes rendus de travail, sans rien modifier.",
+      "controlling": "Voit les coûts et la consommation."
+    }
   },
   "account": {
     "title": "Compte",
@@ -2104,7 +2253,9 @@
       "ops": "Plateforme",
       "opsHint": "Un runner qui disparaît, un identifiant qu'un système cible refuse ou va refuser, et d'autres choses que l'exploitation devrait savoir.",
       "instanceOff": "Désactivé pour toute cette installation par son administrateur."
-    }
+    },
+    "developer": "Pour les développeurs",
+    "developerDesc": "Clés d'API et la skill covey pour Claude Code."
   },
   "profile": {
     "noProfile": "Aucun profil enregistré.",
@@ -2112,12 +2263,15 @@
     "phone": "Téléphone",
     "responsibilities": "Responsabilités (visibles par les agents)",
     "responsibilitiesPlaceholder": "p. ex. teste les corrections de bugs dans le projet educa",
-    "responsibilitiesHint": "Le profil et les responsabilités entrent dans les prompts des agents sous forme d'annuaire d'équipe — pour que, par exemple, le bot GitLab sache à qui attribuer un ticket à tester.",
+    "responsibilitiesHint": "Les agents voient la fonction et les responsabilités, et savent ainsi à qui s'adresser pour quoi.",
     "identityLabel": "Identité {{system}}",
     "identityPlaceholder": "Nom d'utilisateur / login dans le système",
     "noTargets": "Aucun système cible activé — les identités de plateforme se géreront dès qu'un système sera actif sous « Systèmes cibles ».",
     "jobTitlePlaceholder": "p. ex. ingénieur QA",
-    "save": "Enregistrer"
+    "save": "Enregistrer",
+    "identities": "Identifiants dans d'autres systèmes",
+    "identitiesHint": "Pour que les agents reconnaissent la personne et puissent lui attribuer du travail. À remplir seulement là où elle travaille.",
+    "saved": "Enregistré."
   },
   "help": {
     "title": "Aide",
@@ -2315,19 +2469,24 @@
     "failed": "Le brief a échoué."
   },
   "administration": {
-    "title": "Administration",
+    "title": "Organisation",
     "subtitle": "Cette organisation",
-    "tabProfile": "Profil",
-    "tabMembers": "Membres et rôles",
+    "tabProfile": "Général",
+    "tabMembers": "Membres",
     "tabUsage": "Utilisation",
-    "tabAudit": "Audit",
-    "profileDesc": "Les données de base de cette organisation. Description et dépôt de la plateforme figurent aussi sur l'organigramme — même stockage, deuxième porte d'entrée.",
+    "profileDesc": "Qui est votre organisation et comment elle travaille avec ses agents.",
     "usageDesc": "Ce que cette organisation consomme. Les quotas auxquels ces chiffres seront un jour confrontés n'existent pas encore.",
     "members": "Membres",
     "agents": "Agents",
     "agentsActive": "dont occupés",
     "cost30d": "Coût (30 jours)",
-    "tabDiagnostics": "Diagnostic"
+    "tabDiagnostics": "Diagnostic",
+    "tabSignIn": "Connexion",
+    "groupCompany": "Entreprise",
+    "groupWork": "Collaboration",
+    "groupVoice": "Langue et voix",
+    "advanced": "Avancé",
+    "advancedDesc": "Réglages techniques rarement nécessaires."
   },
   "platform": {
     "seatAddPick": "Ajouter à une organisation…",
@@ -2339,7 +2498,7 @@
     "tabAccounts": "Comptes",
     "tabSettings": "Réglages",
     "tabWaitlist": "Liste d'attente",
-    "accountsDesc": "Chaque connexion de cette installation. Le niveau à droite appartient à l'instance ; les rôles en dessous appartiennent chacun à une organisation et y sont attribués.",
+    "accountsDesc": "Chaque compte de connexion de cette installation. Un clic ouvre un compte : ses organisations avec le rôle qu'il y a, et s'il peut administrer l'installation.",
     "noAccounts": "Pas encore de comptes.",
     "you": "— vous",
     "unverified": "non vérifié",
@@ -2459,7 +2618,19 @@
     },
     "deleteAccount": "Supprimer le compte",
     "deleteAccountConfirm_one": "Supprimer définitivement {{email}}, avec son siège ? Impossible à annuler.",
-    "deleteAccountConfirm_other": "Supprimer définitivement {{email}}, avec ses {{count}} sièges ? Impossible à annuler."
+    "deleteAccountConfirm_other": "Supprimer définitivement {{email}}, avec ses {{count}} sièges ? Impossible à annuler.",
+    "accountsSearch": "Rechercher un nom, un e-mail ou une organisation",
+    "accountsCount": "{{count}} comptes",
+    "accountsCount_one": "Un compte",
+    "detailOrgs": "Organisations",
+    "detailInstance": "Cette installation",
+    "levelHint": "Les administrateurs système gèrent toute l'installation et toutes ses organisations.",
+    "seatRemoveConfirm": "Retirer de {{org}} ?",
+    "seatAddButton": "Ajouter à une organisation",
+    "deleteHint": "Supprime le compte et toutes ses organisations. Irréversible.",
+    "levelDescUser": "Travaille dans les organisations dont le compte est membre.",
+    "levelDescAdmin": "Gère toute l'installation avec toutes les organisations.",
+    "seatOrgLabel": "Organisation"
   },
   "catalog": {
     "loading": "Chargement du catalogue …",
@@ -2809,7 +2980,8 @@
       "proposal": "Proposition",
       "finding": "Constat",
       "issue": "Signalement",
-      "tool_request": "Demande"
+      "tool_request": "Demande",
+      "question": "Question"
     },
     "suche": "Rechercher un collègue",
     "nichtsGefunden": "Rien trouvé.",
@@ -2857,9 +3029,9 @@
     "sucheMarkieren": "choisir un collègue",
     "ungelesen": "{{count}} messages non lus",
     "ungelesen_one": "Un message non lu",
-    "ungelesenTitel": "Non lus",
     "bereiche": "Espaces",
-    "gestopptHinweis": "{{name}} est arrêté. Tant que l'arrêt d'urgence est actif, {{name}} n'accepte aucun message."
+    "gestopptHinweis": "{{name}} est arrêté. Tant que l'arrêt d'urgence est actif, {{name}} n'accepte aucun message.",
+    "zuletzt": "Récents"
   },
   "mobile": {
     "verbindenTitel": "Où est votre covey ?",
@@ -3111,7 +3283,31 @@
     "statusLeer": "Aucune note avec ce statut.",
     "orgKoppeln": "Associer une autre organisation",
     "orgNichtGekoppelt": "Pas encore dans l'application. Associez-la dans le navigateur, dans cette organisation, sous profil → application mobile.",
-    "updatesSuchen": "Rechercher des mises à jour"
+    "updatesSuchen": "Rechercher des mises à jour",
+    "eingang": "Réception",
+    "eingangKollegen": "Collègues qui vous attendent",
+    "eingangAblaeufe": "Validations de workflows",
+    "eingangVorschlaege": "Suggestions d'amélioration",
+    "eingangLeer": "Rien ne vous attend.",
+    "eingangLeerHinweis": "Les questions et validations de vos collègues, les workflows qui attendent votre décision et les nouveaux collègues apparaissent ici.",
+    "eingangFehler": "La réception n'a pas pu être chargée. Tirez vers le bas pour actualiser.",
+    "freigabenOffen": "{{count}} vous attendent",
+    "freigabenOffen_one": "{{count}} vous attend",
+    "freigabeSeit": "en attente depuis {{when}}",
+    "freigabeSchritt": "Étape : {{step}}",
+    "neueKollegen": "Nouveaux collègues",
+    "bewerbungBereit": "Prêt à être embauché",
+    "bewerbungFehlt": "Manque : {{names}}",
+    "bewerbungNichtAktiv": "Non activé : {{names}}",
+    "bewerbungVon": "Rédigé par {{name}}",
+    "bewerbungAuswaehlen": "Sélectionner",
+    "bewerbungenEinstellen": "Embaucher la sélection ({{count}})",
+    "bewerbungNichtAuswaehlbar": "Pas encore embauchable",
+    "bewerbungEingestellt": "Embauché",
+    "bewerbungAbgelehnt": "Refusé",
+    "bewerbungErgebnis": "{{ok}} embauchés, {{failed}} non embauchés",
+    "eingangRueckfragen": "Questions",
+    "darfNichtAntworten": "Votre rôle ne peut pas répondre à cette question — la personne interrogée, le superviseur de l'agent, org_admin ou agent_owner le peuvent."
   },
   "appLink": {
     "title": "Ouvrir dans l'application covey",
@@ -3145,7 +3341,7 @@
     },
     "entscheiden": {
       "titel": "Quand quelqu'un a besoin de vous",
-      "text": "Lorsqu'un collègue ne peut pas avancer, il vous pose la question. Elle apparaît sous forme de carte au-dessus du champ de saisie de la conversation. Dès que vous répondez ou décidez, il reprend le travail."
+      "text": "Lorsqu'un collègue ne peut pas avancer, il vous pose la question. Tout ce qui vous attend est réuni dans la Réception ; la question apparaît aussi sous forme de carte au-dessus du champ de saisie de la conversation. Dès que vous répondez ou décidez, il reprend le travail."
     },
     "notizen": {
       "titel": "Notes",
@@ -3161,7 +3357,7 @@
     },
     "teamApp": {
       "titel": "L'équipe",
-      "text": "Touchez un collègue pour lui parler. Ceux qui vous attendent sont en haut ; le nombre compte les réponses que vous n'avez pas encore lues."
+      "text": "Touchez un collègue pour lui parler. Le nombre compte les réponses que vous n'avez pas encore lues."
     },
     "notizenApp": {
       "titel": "Notes",

@@ -64,12 +64,12 @@
     "templates": "模板",
     "org": "组织架构",
     "costs": "成本",
-    "setup": "初始设置",
-    "control": "监督",
-    "guardrails": "护栏",
-    "secrets": "密钥",
-    "targets": "目标系统",
-    "egress": "出站网络",
+    "setup": "工具",
+    "control": "安全",
+    "guardrails": "规则",
+    "secrets": "凭据",
+    "targets": "已连接系统",
+    "egress": "互联网访问",
     "platform": "平台",
     "users": "用户",
     "organizations": "组织",
@@ -77,20 +77,21 @@
     "logout": "退出登录",
     "userMenu": "用户菜单",
     "profile": "个人资料与设置",
-    "audit": "审计",
-    "requests": "请求",
+    "audit": "记录",
+    "requests": "通信",
     "skills": "技能",
     "voices": "文风",
     "setupPage": "初始设置",
     "inbox": "收件箱",
-    "administrationSection": "管理",
-    "administration": "组织",
+    "administrationSection": "组织",
+    "administration": "设置",
     "approvals": "审批",
     "infrastructure": "基础设施",
     "apps": "covey 应用",
     "helpShort": "帮助",
     "menu": "菜单",
-    "workflows": "工作流"
+    "workflows": "工作流",
+    "members": "成员"
   },
   "costs": {
     "title": "成本与令牌",
@@ -237,7 +238,7 @@
     }
   },
   "audit": {
-    "title": "审计",
+    "title": "记录",
     "count": "{{count}} 条记录",
     "lead": "人对平台做了什么——与展示智能体的记录相对应。这里保存谁在何时动了什么；内容有意不收录，否则密钥的值也会进来。",
     "searchPlaceholder": "搜索（路径、人员、方法）",
@@ -382,6 +383,10 @@
     "slug": "Slug",
     "budget": "预算",
     "guided": {
+      "configRole": "角色",
+      "configResponsibilities": "职责",
+      "configOrganisation": "组织",
+      "configSupervisor": "负责人：{{name}}。请向此人升级处理。",
       "step": {
         "who": "是谁",
         "job": "做什么",
@@ -427,7 +432,13 @@
     "colSlug": "Slug",
     "colEngine": "引擎",
     "colBudget": "预算",
-    "colState": "状态"
+    "colState": "状态",
+    "selectApplications": "选择",
+    "hireSelected": "录用所选 ({{count}})",
+    "hireSelectedResult": "已录用 {{ok}} 个，未录用 {{failed}} 个",
+    "selectApplication": "选择 {{name}}",
+    "selectCancel": "取消",
+    "notReady": "未就绪：{{why}}"
   },
   "agent": {
     "notFound": "找不到该智能体。",
@@ -509,7 +520,11 @@
       "runs": "LLM 运行",
       "budget": "预算",
       "noCap": "无上限",
-      "cached": "其中 {{n}} 来自缓存"
+      "cached": "其中 {{n}} 来自缓存",
+      "budgetSpent": "{{spent}} / {{cap}}",
+      "budgetSpentMonth": "本月 {{spent}} / {{cap}}",
+      "perMonth": "每月",
+      "resumesOn": "{{date}} 恢复"
     },
     "backlog": {
       "newTask": "新建任务",
@@ -525,6 +540,11 @@
       "editColumns": "编辑列",
       "doneEditing": "完成",
       "noStageColumn": "无阶段",
+      "stageNames": {
+        "backlog": "待办",
+        "inProgress": "进行中",
+        "done": "已完成"
+      },
       "empty": "待办是空的。",
       "archived": "已归档",
       "waitingOn": "等待 {{key}}",
@@ -548,6 +568,8 @@
       "originAgent": "由 {{slug}} 创建",
       "originHeartbeat": "心跳",
       "parentTask": "父任务",
+      "redactedTitle": "来自对话的任务",
+      "redactedHint": "此任务来自你未参与的对话。其内容和结果仅对该对话的成员可见。",
       "cost": "成本",
       "costHint": "这个任务的运行迄今花了多少——来自 {{n}} 条记录",
       "costEntries": "来自 {{n}} 条记录",
@@ -577,8 +599,8 @@
       "emptyAll": "还没有记录。"
     },
     "heartbeat": {
-      "desc": "来自 HEARTBEAT.md（Config 标签）的周期任务。逾期的运行由控制平面自动建成待办任务——时间轴显示未来 24 小时。时间为服务器时间。",
-      "noHeartbeats": "尚未定义心跳。请在 Config 标签中添加 HEARTBEAT.md 文件，例如 - alle: 30m titel: 查看收件箱 aufgabe: … 。",
+      "desc": "来自 HEARTBEAT.md（行为 标签）的周期任务。逾期的运行由控制平面自动建成待办任务——时间轴显示未来 24 小时。时间为服务器时间。",
+      "noHeartbeats": "尚未定义心跳。请在 行为 标签中添加 HEARTBEAT.md 文件，例如 - alle: 30m titel: 查看收件箱 aufgabe: … 。",
       "taskOpen": "任务未结",
       "taskOpenHint": "上一次运行的任务还没完成——在此之前不会创建新的运行。",
       "lastRun": "上次运行于 {{delta}} 前",
@@ -594,6 +616,10 @@
       "schedule_daily": "每天 {{time}}",
       "onlyIf": "仅当 {{system}} 报告有活时",
       "onlyIfHint": "每次运行前，控制平面都会询问目标系统 {{system}} 是否有活（例如未读邮件）——没有则跳过这次运行，不唤醒智能体。",
+      "window": "仅 {{window}}",
+      "windowHint": "仅在 {{window}}（{{zone}}）之间触发。时间窗口之外心跳不到期；进入窗口后的第一个节拍会触发它。",
+      "serverZone": "服务器时间",
+      "outsideWindow": "在时间窗口 {{window}} 之外——进入窗口后的第一个节拍会触发运行。",
       "system": "平台",
       "systemHint": "平台级的默认心跳（不是来自 HEARTBEAT.md）——可用同名的 HEARTBEAT.md 条目按智能体覆盖。",
       "pausedWhileStopped": "已暂停——智能体处于停止状态，调度器不会触发",
@@ -617,14 +643,11 @@
       "templateName": "模板名称",
       "templateDesc": "描述（可选）",
       "saveBtn": "保存",
-      "exportBundle": "导出为配置包",
-      "importBundle": "导入配置包（仅 config）",
-      "importConfirm": "用配置包覆盖这个智能体的 config 吗？只会应用配置文件（作为新版本）——档案数据、密钥和护栏保持不变。",
+      "exportBundle": "导出",
+      "importBundle": "导入",
+      "importConfirm": "用文件中的配置替换此代理的配置？它将保存为新版本；资料、凭据和规则保持不变。",
       "importInvalidJson": "JSON 无效——不是有效的配置包。",
-      "newVersion": "保存为新版本",
       "cancel": "取消",
-      "versionInfo": "配置即代码：每一次改动都会生成新版本{{version}}。",
-      "currentVersion": " — 当前 v{{v}}",
       "assist": {
         "title": "AI 助手",
         "hint": "描述这个智能体该做什么，或者它的表现哪里不对劲。助手会以草稿形式提出配置修改——只有你保存新版本后才会生效。",
@@ -634,6 +657,55 @@
         "apply": "应用到 {{file}}",
         "applied": "已应用",
         "reset": "新的对话"
+      },
+      "intro": "代理在每次工作前阅读的内容。每次修改都会保存为新版本。",
+      "versionNow": "当前版本：{{v}}。",
+      "doc": {
+        "soul": {
+          "title": "角色与任务",
+          "desc": "代理是谁、做什么、如何表达。",
+          "placeholder": "你是谁，你的任务是什么，你怎么说话，你的边界在哪里？"
+        },
+        "playbooks": {
+          "title": "工作方式",
+          "desc": "如何一步步完成典型任务。",
+          "placeholder": "## 处理请求\n1. …"
+        },
+        "capabilities": {
+          "title": "职责范围",
+          "desc": "负责什么，以及明确不负责什么。",
+          "placeholder": "- 负责：…\n- 不负责：…"
+        },
+        "org": {
+          "title": "联系人",
+          "desc": "遇到不清楚的事情时找谁。",
+          "placeholder": "发票问题：财务 …"
+        },
+        "heartbeat": {
+          "title": "定期任务",
+          "desc": "每项任务写在一行。固定间隔用「每隔:」，每天固定时间用「每天:」。",
+          "placeholder": "- 每隔: 30m 标题: 查看收件箱 任务: 检查新消息。"
+        }
+      },
+      "edit": "编辑",
+      "add": "添加",
+      "done": "完成",
+      "changed": "已修改",
+      "more": "更多文件",
+      "moreDesc": "以文本显示，通常在各自页面维护：{{files}}",
+      "openThere": "在那里打开",
+      "unsavedTitle": "未保存的更改",
+      "discard": "放弃",
+      "saveVersion": "保存为版本 {{v}}",
+      "share": "模板与共享",
+      "shareDesc": "将配置保存为新代理的模板，或以文件形式传递。",
+      "importOverwrite": "覆盖",
+      "where": {
+        "access": "对已连接系统的访问权限，在“Tools & Skills”中维护。在此修改会同步生效，并需要安全角色。",
+        "egress": "互联网访问，在“互联网访问”中维护。在此修改会同步生效，并需要安全角色。",
+        "kpis": "用于工作档案的指标。代理本身看不到。",
+        "tone": "衡量其文本的语气和风格。",
+        "other": "配置中的其他文件。"
       }
     },
     "memory": {
@@ -771,7 +843,9 @@
       "savedOk": "已保存 {{key}}。",
       "agentOwn": "智能体专属",
       "noOwn": "还没有智能体专属密钥。",
-      "delete": "删除"
+      "delete": "删除",
+      "provisioned": "由 covey 创建",
+      "provisionedHint": "此令牌由 covey 在雇用智能体时创建，并在删除智能体时吊销。"
     },
     "settings": {
       "profile": "档案",
@@ -803,7 +877,10 @@
       "recordingHint": "这个智能体被记录得多深。只能比组织下限更深，不能更浅。截图只在“完整”时才有。",
       "budget": "预算（美元）",
       "budgetPlaceholder": "0 = 无上限",
-      "budgetHint": "超出预算即切断——任务退回待办。",
+      "budgetHint": "预算用完后，智能体会暂停，任务回到待办列表。若为每月预算，将在下月 1 日自动恢复。",
+      "budgetPeriod": "预算周期",
+      "budgetLifetime": "累计",
+      "budgetMonth": "每月",
       "warmSandbox": "保温沙箱",
       "warmOn": "开——两次运行之间沙箱保持存活",
       "warmOff": "关——沙箱用完即弃",
@@ -858,7 +935,12 @@
         "oversightHint": "记录得多深、能花多少钱，以及有疑问时导出什么。"
       },
       "recordingRetention": "保留记录（天）",
-      "recordingRetentionHint": "留空 = 与组织一致。填数字只能延长；短于组织不行。0 = 永久。"
+      "recordingRetentionHint": "留空 = 与组织一致。填数字只能延长；短于组织不行。0 = 永久。",
+      "subSchedule": "日程",
+      "subTrigger": "触发器",
+      "subBehaviour": "行为",
+      "subEgress": "互联网访问",
+      "subSecrets": "凭据"
     },
     "skills": {
       "desc": "这个智能体拥有的能力——自有的，加上从技能库链接过来的。每次运行前，正是这份清单被写入它的主目录；每一项之中，只有描述会长期留在上下文里。",
@@ -899,6 +981,8 @@
       "undone": "已撤销"
     },
     "lint": {
+      "ignoredHeartbeatSchedule": "这一行看起来像是计划设置，但 Covey 没有将其登记为定期任务。",
+      "ignoredHeartbeatScheduleHint": "检查时间和标题的键，并将它们写在同一行。示例：- 每天: 07:00 标题: 每日检查",
       "title": "配置：{{count}} 条结论"
     },
     "performance": {
@@ -1007,7 +1091,8 @@
       "proposal": "提议",
       "finding": "结论",
       "issue": "问题",
-      "tool_request": "工具申请"
+      "tool_request": "工具申请",
+      "question": "提问"
     },
     "status": {
       "pending": "未处理",
@@ -1016,7 +1101,9 @@
       "expired": "已过期",
       "accepted": "已采纳",
       "rejected": "已否决"
-    }
+    },
+    "agentAsks": "智能体正在等待您的回答。",
+    "answerInThread": "在对话中回答"
   },
   "improvements": {
     "by": "来自 {{name}} ·",
@@ -1035,14 +1122,19 @@
     "appliedAs": "已作为版本 {{v}} 应用"
   },
   "guardrails": {
-    "title": "护栏",
-    "subtitle": "集中执行，默认拒绝",
+    "title": "规则",
+    "subtitle": "适用于所有智能体、且无法绕过的限制",
     "desc": "规则在运行时之外生效——在代理层和工具层。范围更窄的规则可以收得更紧；全局的禁止规则永远不能被放松。暂停的规则会保留，但不生效。",
     "noneByDefault": "没有定义规则——默认情况下代理层仍然是默认拒绝。",
     "paused": "已暂停",
     "ruleType": "规则类型",
     "pattern": "匹配式",
     "cap": "上限（美元）",
+    "period": "周期",
+    "periods": {
+      "lifetime": "累计",
+      "month": "每月"
+    },
     "scope": "适用于",
     "allAgents": "所有智能体（全局）",
     "onlyAgent": "仅 {{name}}",
@@ -1241,6 +1333,16 @@
       "org": "组织内任何同事",
       "department": "仅本部门的同事",
       "adminOnly": "只有组织管理员可以更改。"
+    },
+    "accessProvisioning": {
+      "title": "自动访问配置",
+      "hint": "开启：雇用智能体时，covey 会在其 ACCESS.md 中每个支持此功能的系统里为它创建专属令牌（GitLab：群组访问令牌，只读范围为 Reporter，write 或 comment 为 Developer——绝不更高），将其保存为智能体专属密钥，并在过期前续期。删除智能体会吊销该令牌；停止则不会。已有专属令牌的智能体不受影响。每个系统需要下列组织密钥。",
+      "off": "关闭——令牌手动创建",
+      "on": "开启——covey 创建并吊销智能体令牌",
+      "noSystems": "没有已启用的目标系统支持自动配置。",
+      "needs": "需要",
+      "ready": "就绪",
+      "missing": "缺少：{{keys}}"
     }
   },
   "orgs": {
@@ -1277,17 +1379,31 @@
     "breadcrumb": "组织架构",
     "self": "— 你",
     "profile": "档案",
-    "orgChart": "在组织架构中",
+    "orgChart": "在组织架构图中",
     "reportsTo": "上报给",
     "nobody": "无",
     "directReports": "直接下属",
     "noDirect": "无",
     "supervisedAgents": "所负责的智能体",
     "noAgents": "无",
-    "readOnlyHint": "其他人的档案由管理员在“用户”里管理。",
+    "readOnlyHint": "其他人的资料由管理员在“成员”中维护。",
     "photoChange": "更换照片",
     "photoRemove": "删除照片",
-    "photoFailed": "无法保存照片。支持不超过 12 MB 的 JPEG 和 PNG。"
+    "photoFailed": "无法保存照片。支持不超过 12 MB 的 JPEG 和 PNG。",
+    "access": "角色与访问",
+    "roleChange": "更改",
+    "roleSave": "保存角色",
+    "roleHint": "新角色立即生效，包括正在进行的会话。",
+    "ownRole": "自己的角色需由另一位管理员更改。",
+    "passwordTitle": "密码",
+    "passwordHint": "设置新密码会让此人在所有地方退出登录。",
+    "ownPassword": "在下方更改您自己的密码。",
+    "removeTitle": "从组织中移除",
+    "removeHint": "此人将立即失去对本组织的访问权限。",
+    "openOrgChart": "在组织架构图中查看",
+    "current": "当前",
+    "accessDesc": "此人在该组织中可以做什么。",
+    "profileDesc": "代理对此人的了解，以便找对人。"
   },
   "runtimes": {
     "title": "引擎",
@@ -1365,8 +1481,8 @@
     }
   },
   "secrets": {
-    "title": "密钥",
-    "subtitle": "在 Postgres 中以 AES-GCM 加密",
+    "title": "凭据",
+    "subtitle": "智能体用来登录的密码和密钥 — 加密保存",
     "noAccess": "你的角色（{{role}}）没有密钥库的权限。",
     "desc": "密钥一开始是普通变量（服务器名、URL），仍然可读。请把令牌和口令标记为敏感——之后其值只能写入，再也无法通过 API 读取；只有开头几个字符留作辨认。",
     "key": "键",
@@ -1739,7 +1855,7 @@
     "importSkipped": "已略过：{{what}}"
   },
   "targets": {
-    "title": "目标系统",
+    "title": "已连接系统",
     "subtitle": "你的智能体在什么里面干活——来自商店、你自己接入的，或是 covey 自带的",
     "desc": "目标系统就是插件。大多数从商店里取：一个目录，从中安装，不用部署，也不用等 covey 的新版本。只有真正需要代码的才编译在内：REST 之外的协议、OAuth 流程、沙箱内部的工作。自己的 REST 系统可以作为 JSON 清单接进来。",
     "noAccess": "你的角色（{{role}}）可以查看目标系统，但不能管理。",
@@ -1839,11 +1955,32 @@
     },
     "tabAvailable": "可用",
     "toAvailable": "去看可用的",
-    "kindWasm": "代码（wasm）"
+    "kindWasm": "代码（wasm）",
+    "githubApp": {
+      "title": "GitHub App",
+      "desc": "无需保存令牌，连接一个 GitHub App：covey 会自行生成访问令牌，不会过期，也无需机器人账户。",
+      "connectShared": "连接 GitHub",
+      "connectSharedHint": "在你选择的仓库中安装 covey 的 App；你的代理将显示为 {{bot}}。",
+      "createOwn": "创建自己的 GitHub App",
+      "createOwnHint": "属于你组织、拥有独立名称的 App（例如 acme-agents[bot]）。GitHub 会直接把密钥交给 covey，无需任何人复制。",
+      "githubOrg": "GitHub 组织（留空 = 个人账户）",
+      "appName": "App 名称",
+      "create": "在 GitHub 上创建",
+      "connected": "已作为 {{bot}} 连接 · {{account}}",
+      "notInstalled": "App {{app}} 已创建，但尚未安装。",
+      "install": "安装",
+      "disconnect": "断开连接",
+      "orToken": "或者在下方改为保存令牌：",
+      "noSite": "需要站点地址（COVEY_SITE_URL），以便 GitHub 将你送回。",
+      "outcomeConnected": "GitHub 已连接。",
+      "outcomeRequested": "已申请安装——仍需 GitHub 组织的所有者批准。",
+      "outcomeError": "连接 GitHub 失败：",
+      "routingHint": "所有代理共享 App 的名称。使用标签 agent:<slug> 或评论 /covey <slug> 指定某个代理；回复会返回给撰写该 issue 或 pull request 的代理。"
+    }
   },
   "egress": {
-    "title": "出站网络",
-    "subtitle": "沙箱的出站流量",
+    "title": "互联网访问",
+    "subtitle": "智能体可以访问哪些互联网地址",
     "overview": "总览",
     "templates": "模板",
     "allowed24h": "放行，最近 24 小时",
@@ -1927,8 +2064,8 @@
     }
   },
   "requests": {
-    "title": "请求",
-    "subtitle": "边界上的 HTTP 流量",
+    "title": "通信",
+    "subtitle": "covey 与已连接系统之间往来的内容",
     "intro": "目标系统插件发出的每一个请求（出站），以及 covey 收到的每一个 webhook（入站）——包括被拒绝的。记录显示智能体做了什么；这里显示线上实际走过的东西。这是保留期很短的诊断数据，不是审计轨迹。凭据会被遮蔽，正文会被截断。",
     "disabled": "请求日志已关闭",
     "disabledHint": "用 COVEY_REQUEST_LOG=true（默认值）打开，并重启进程。",
@@ -2003,21 +2140,33 @@
   },
   "users": {
     "title": "用户",
-    "subtitle": "本组织的人员与角色（RBAC）",
-    "desc": "角色对正在进行的会话立即生效。重置密码会让该用户在所有地方退出登录。组织里最后一位 org admin 不能被删除，也不能被降级。",
+    "desc": "谁在本组织工作，以及每个人可以做什么。角色更改立即生效。",
     "noAccess": "你的角色（{{role}}）没有用户管理的权限。",
     "email": "邮箱",
     "name": "姓名",
     "role": "角色",
     "password": "密码（至少 8 位）",
-    "create": "创建",
+    "create": "添加",
     "profileHint": "职务、各平台上的身份和职责范围，在创建之后于该人的档案页面里管理。",
-    "passwordReset": "密码",
-    "delete": "删除",
+    "passwordReset": "重置密码",
+    "delete": "移除",
     "cantDeleteSelf": "无法删除你自己的账户",
     "self": "— 你",
     "newPasswordLabel": "新密码（至少 8 位）——会让该用户在所有地方退出登录",
-    "setPassword": "设置"
+    "setPassword": "设置",
+    "add": "添加成员",
+    "cancel": "取消",
+    "count": "{{count}} 人",
+    "count_one": "{{count}} 人",
+    "confirmDelete": "确定移除 {{name}}？",
+    "rolesHelp": "各角色可以做什么？",
+    "roleDesc": {
+      "org_admin": "管理组织：成员、设置和所有智能体。",
+      "agent_owner": "招聘智能体、配置它们并与它们协作。",
+      "security": "制定规则和互联网访问，可以停止智能体并给予批准。",
+      "auditor": "查看记录和工作记录，不做任何更改。",
+      "controlling": "查看成本和用量。"
+    }
   },
   "account": {
     "title": "账户",
@@ -2104,7 +2253,9 @@
       "ops": "平台",
       "opsHint": "消失的 Runner、被目标系统拒绝或即将被拒绝的凭据，以及其他运维应当知道的事情。",
       "instanceOff": "已由管理员为整个安装关闭。"
-    }
+    },
+    "developer": "开发者",
+    "developerDesc": "API 密钥和用于 Claude Code 的 covey 技能。"
   },
   "profile": {
     "noProfile": "没有保存档案。",
@@ -2112,12 +2263,15 @@
     "phone": "电话",
     "responsibilities": "职责范围（智能体可见）",
     "responsibilitiesPlaceholder": "例如 测试 educa 项目里的缺陷修复",
-    "responsibilitiesHint": "档案和职责会作为团队名录进入智能体的提示——好让例如 GitLab 机器人知道该把待测的问题指派给谁。",
+    "responsibilitiesHint": "代理会看到职位和职责，从而知道什么事该找谁。",
     "identityLabel": "在 {{system}} 上的身份",
     "identityPlaceholder": "系统中的用户名／登录名",
     "noTargets": "还没有启用任何目标系统——等“目标系统”里有一个处于启用状态，就可以管理各平台身份了。",
     "jobTitlePlaceholder": "例如 QA 工程师",
-    "save": "保存"
+    "save": "保存",
+    "identities": "其他系统中的登录名",
+    "identitiesHint": "让代理能在那里识别此人并给其分配工作。只填写此人实际使用的系统。",
+    "saved": "已保存。"
   },
   "help": {
     "title": "帮助",
@@ -2315,19 +2469,24 @@
     "failed": "这份需求失败了。"
   },
   "administration": {
-    "title": "管理",
+    "title": "组织",
     "subtitle": "本组织",
-    "tabProfile": "资料",
-    "tabMembers": "成员与角色",
+    "tabProfile": "常规",
+    "tabMembers": "成员",
     "tabUsage": "用量",
-    "tabAudit": "审计",
-    "profileDesc": "本组织的基础资料。描述和平台仓库在组织架构页面上也有——同一份存储，第二个入口。",
+    "profileDesc": "您的组织是谁，以及它如何与智能体协作。",
     "usageDesc": "本组织用掉了多少。将来用来对照这些数字的配额，目前还不存在。",
     "members": "成员",
     "agents": "智能体",
     "agentsActive": "其中忙碌",
     "cost30d": "成本（30 天）",
-    "tabDiagnostics": "诊断"
+    "tabDiagnostics": "诊断",
+    "tabSignIn": "登录",
+    "groupCompany": "公司",
+    "groupWork": "协作",
+    "groupVoice": "语言与语音",
+    "advanced": "高级",
+    "advancedDesc": "很少用到的技术设置。"
   },
   "platform": {
     "seatAddPick": "添加到组织…",
@@ -2339,7 +2498,7 @@
     "tabAccounts": "账户",
     "tabSettings": "设置",
     "tabWaitlist": "候补名单",
-    "accountsDesc": "这套安装里的每一个登录。右侧的级别属于实例；下面的角色各属于一个组织，并在那里分派。",
+    "accountsDesc": "本安装中的每个登录账号。点击可展开账号：所在组织及其角色，以及是否可以管理本安装。",
     "noAccounts": "还没有账户。",
     "you": "— 你",
     "unverified": "未验证",
@@ -2459,7 +2618,19 @@
     },
     "deleteAccount": "删除账号",
     "deleteAccountConfirm_one": "要永久删除 {{email}} 及其席位吗？此操作无法撤销。",
-    "deleteAccountConfirm_other": "要永久删除 {{email}} 及其 {{count}} 个席位吗？此操作无法撤销。"
+    "deleteAccountConfirm_other": "要永久删除 {{email}} 及其 {{count}} 个席位吗？此操作无法撤销。",
+    "accountsSearch": "搜索姓名、邮箱或组织",
+    "accountsCount": "{{count}} 个账号",
+    "accountsCount_one": "{{count}} 个账号",
+    "detailOrgs": "组织",
+    "detailInstance": "本安装",
+    "levelHint": "系统管理员管理整个安装及其所有组织。",
+    "seatRemoveConfirm": "从 {{org}} 中移除？",
+    "seatAddButton": "添加到组织",
+    "deleteHint": "删除该登录账号及其所有组织席位。无法撤销。",
+    "levelDescUser": "在该账户所属的组织中工作。",
+    "levelDescAdmin": "管理整个安装及其所有组织。",
+    "seatOrgLabel": "组织"
   },
   "catalog": {
     "loading": "正在加载目录 …",
@@ -2809,7 +2980,8 @@
       "proposal": "建议",
       "finding": "发现",
       "issue": "报告",
-      "tool_request": "申请"
+      "tool_request": "申请",
+      "question": "提问"
     },
     "suche": "搜索同事",
     "nichtsGefunden": "没有找到。",
@@ -2857,9 +3029,9 @@
     "sucheMarkieren": "选择同事",
     "ungelesen": "{{count}} 条未读消息",
     "ungelesen_one": "{{count}} 条未读消息",
-    "ungelesenTitel": "未读",
     "bereiche": "区域",
-    "gestopptHinweis": "{{name}} 已停止。紧急停止生效期间，{{name}} 不接收消息。"
+    "gestopptHinweis": "{{name}} 已停止。紧急停止生效期间，{{name}} 不接收消息。",
+    "zuletzt": "最近"
   },
   "mobile": {
     "verbindenTitel": "你的 covey 在哪里？",
@@ -3111,7 +3283,31 @@
     "statusLeer": "没有此状态的笔记。",
     "orgKoppeln": "关联另一个组织",
     "orgNichtGekoppelt": "尚未在应用中。请在浏览器中切换到该组织，在个人资料 → 移动应用中关联。",
-    "updatesSuchen": "检查更新"
+    "updatesSuchen": "检查更新",
+    "eingang": "收件箱",
+    "eingangKollegen": "等您处理的同事",
+    "eingangAblaeufe": "工作流审批",
+    "eingangVorschlaege": "改进建议",
+    "eingangLeer": "没有等待您处理的事项。",
+    "eingangLeerHinweis": "同事的问题和审批、需要您决定的工作流以及新同事都会显示在这里。",
+    "eingangFehler": "无法加载收件箱。请下拉刷新。",
+    "freigabenOffen": "{{count}} 项等待您处理",
+    "freigabenOffen_one": "{{count}} 项等待您处理",
+    "freigabeSeit": "等待自 {{when}}",
+    "freigabeSchritt": "步骤：{{step}}",
+    "neueKollegen": "新同事",
+    "bewerbungBereit": "可以录用",
+    "bewerbungFehlt": "缺少：{{names}}",
+    "bewerbungNichtAktiv": "未启用：{{names}}",
+    "bewerbungVon": "由 {{name}} 起草",
+    "bewerbungAuswaehlen": "选择",
+    "bewerbungenEinstellen": "录用所选 ({{count}})",
+    "bewerbungNichtAuswaehlbar": "暂不能录用",
+    "bewerbungEingestellt": "已录用",
+    "bewerbungAbgelehnt": "已拒绝",
+    "bewerbungErgebnis": "已录用 {{ok}} 个，未录用 {{failed}} 个",
+    "eingangRueckfragen": "提问",
+    "darfNichtAntworten": "您的角色无法回答此问题——被提问的人、智能体的主管、org_admin 或 agent_owner 可以回答。"
   },
   "appLink": {
     "title": "在 covey 应用中打开",
@@ -3145,7 +3341,7 @@
     },
     "entscheiden": {
       "titel": "当有人需要您时",
-      "text": "同事无法继续时会向您提问。问题以卡片形式显示在对话输入框上方。您一回答或做出决定，工作就会继续。"
+      "text": "同事无法继续时会向您提问。所有等待您处理的事项都汇集在收件箱中；问题也会以卡片形式显示在对话输入框上方。您一回答或做出决定，工作就会继续。"
     },
     "notizen": {
       "titel": "笔记",
@@ -3161,7 +3357,7 @@
     },
     "teamApp": {
       "titel": "团队",
-      "text": "点按一位同事即可与其对话。等您回复的同事排在最上面；数字是您尚未阅读的回复数。"
+      "text": "点按一位同事即可与其对话。数字是您尚未阅读的回复数。"
     },
     "notizenApp": {
       "titel": "笔记",

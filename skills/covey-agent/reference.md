@@ -19,6 +19,8 @@ An agent bundle is a JSON file. Mandatory are `kind`, `version`, `agent.slug`,
                                           // does not know is rejected on import
     "max_turns": 0,                       // optional, 0 = default (30)
     "budget_usd": 0,                      // optional, 0 = no cap (kill switch on exceeding it)
+    "budget_period": "lifetime",          // optional, "lifetime" (default) or "month": the cap per calendar
+                                          // month; the budget pause then lifts on the first of the next month
     "supervisor_email": "",               // optional, assigns the manager
     "webhook_enabled": false,             // optional, generates a fresh token on import
     "warm_sandbox": false                 // optional, keeps the sandbox live between runs (dev/test only)
@@ -97,7 +99,7 @@ Frequently used:
 | `confluence` | `read,write,comment` | The company's documentation: search (words or CQL), get_page (by id or title), list_children, list_comments, list_attachments, download_attachment, append_to_page, update_page, create_page, comment, add_labels, attach_file. Pages arrive and leave as Markdown. NOT a source of work — no heartbeat entry belongs to it; pair it with `jira` or `gitlab` |
 | `email` | `read,write` | IMAP/SMTP: list_unread, get_message, reply, mark_seen, get_attachment (the attachment into the sandbox, then the read tool/vision) |
 | `dev` | `exec,processes` | The sandbox shell: exec, start/stop/logs/list (bring a dev server up) |
-| `browser` | `navigate,content,screenshot,click,type` | Headless Chrome; CSS + `:has-text("…")`; screenshot with `highlight`+`label` |
+| `browser` | `navigate,content,screenshot,click,type,viewport,scroll,press,hover,select,emulate,console` | Headless Chrome; CSS + `:has-text("…")`; screenshot with `highlight`+`label`; `viewport` presets run phones/tablets as real mobile devices; `emulate` = dark mode, reduced motion, contrast, vision, locale, time zone; `console` = page errors and failed requests |
 | `teams` | see SetupDoc | Microsoft Teams |
 | `zammad` | see SetupDoc | Zammad tickets (the first built-in, spec/13) |
 | `sharepoint` | see SetupDoc | SharePoint / Teams files |

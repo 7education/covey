@@ -99,13 +99,28 @@ export function Backlog({
   const inStage = (tk: Task, id: string | null) =>
     id === null ? !tk.stage_id || !known.has(tk.stage_id) : tk.stage_id === id;
   const orphans = (tasks.data ?? []).filter((tk) => inStage(tk, null));
-  const columns: { id: string | null; name: string; color: string }[] = [
-    ...(orphans.length ? [{ id: null, name: t("agent.backlog.noStageColumn"), color: "var(--text-muted)" }] : []),
-    ...stageList.map((s) => ({ id: s.id, name: s.name, color: s.color || "var(--text-secondary)" })),
+  const columns: { id: string | null; name: string; stored: string | null; color: string }[] = [
+    ...(orphans.length
+      ? [{ id: null, name: t("agent.backlog.noStageColumn"), stored: null, color: "var(--text-muted)" }]
+      : []),
+    ...stageList.map((s) => ({
+      id: s.id,
+      name: stageDisplayName(t, s.name),
+      stored: s.name,
+      color: s.color || "var(--text-secondary)",
+    })),
   ];
 
-  const drop = (stageId: string | null) => {
-    if (dragTask) move.mutate({ taskId: dragTask, stageId });
+  // A column only takes the dragged card if the move does not contradict the
+  // task's state — the same rule the backend enforces (stageContradicts):
+  // an unfinished task does not go into "Erledigt". Finished tasks are not
+  // draggable at all (TaskCard).
+  const dragged = dragTask ? (tasks.data ?? []).find((tk) => tk.id === dragTask) : undefined;
+  const accepts = (col: { stored: string | null }) =>
+    !!dragged && !(col.stored === DONE_STAGE && !terminalStates.includes(dragged.state));
+
+  const drop = (col: { id: string | null; stored: string | null }) => {
+    if (dragTask && accepts(col)) move.mutate({ taskId: dragTask, stageId: col.id });
     setDragTask(null);
   };
 
@@ -195,7 +210,10 @@ export function Backlog({
               query={debounced}
               hits={hits}
               pending={search.isPending}
-              stageName={(tk) => stageList.find((st) => st.id === tk.stage_id)?.name}
+              stageName={(tk) => {
+                const st = stageList.find((s) => s.id === tk.stage_id);
+                return st ? stageDisplayName(t, st.name) : undefined;
+              }}
               onShowRecording={onShowRecording}
             />
           ) : columns.length === 0 ? (
@@ -212,12 +230,12 @@ export function Backlog({
                 const hidden = all.length - items.length;
                 return (
                   <div
-                    className={`kcol${dragTask ? " droppable" : ""}`}
+                    className={`kcol${accepts(col) ? " droppable" : ""}`}
                     key={col.id ?? "__none"}
                     onDragOver={(e) => {
-                      if (dragTask) e.preventDefault();
+                      if (accepts(col)) e.preventDefault();
                     }}
-                    onDrop={() => drop(col.id)}
+                    onDrop={() => drop(col)}
                   >
                     <div className="kh">
                       <span className="dot" style={{ background: col.color }} />
@@ -445,6 +463,22 @@ function originLabel(origin: string): string {
   return origin;
 }
 
+// The three default columns are persisted in German (backend DefaultStages,
+// matched by that exact name for the state→stage auto-follow) regardless of
+// the viewer's locale. Translate them for display only — a column a human
+// renamed, or one an agent invented, is shown exactly as stored.
+// The stored name of the default done column (backend stateStage).
+const DONE_STAGE = "Erledigt";
+const DEFAULT_STAGE_NAME_KEYS: Record<string, string> = {
+  "Backlog": "agent.backlog.stageNames.backlog",
+  "In Arbeit": "agent.backlog.stageNames.inProgress",
+  "Erledigt": "agent.backlog.stageNames.done",
+};
+function stageDisplayName(t: (key: string) => string, name: string): string {
+  const key = DEFAULT_STAGE_NAME_KEYS[name];
+  return key ? t(key) : name;
+}
+
 const terminalStates = ["done", "failed", "cancelled"];
 
 const COLUMN_LIMIT = 7;
@@ -506,10 +540,15 @@ function TaskCard({
     onSuccess: invalBacklog,
   });
   const archived = !!task.archived_at;
+  // A task from a conversation the reader is not in comes without its text.
+  const title = task.redacted ? t("agent.backlog.redactedTitle") : task.title;
   const terminal = terminalStates.includes(task.state);
   // Draggable only where there is somewhere to drop it: the search list has no
-  // columns, and a grab cursor that leads nowhere is a lie.
-  const draggable = canManage && !archived && !!onDragStart;
+  // columns, and a grab cursor that leads nowhere is a lie. A terminal task
+  // stays put too — moving it only changes the column, never the state it is
+  // badged with, so a drag out of "Erledigt" would leave a "done" card sitting
+  // in "Backlog" without actually reopening anything.
+  const draggable = canManage && !archived && !terminal && !!onDragStart;
   const subtitle =
     task.state === "blocked"
       ? task.correlation_key
@@ -527,7 +566,7 @@ function TaskCard({
     >
       <div className="kc-title">
         <span className={`badge state st-${task.state} kc-state`}>{t(`status.${task.state}`, task.state)}</span>
-        <span className="font-medium min-w-0 truncate">{task.title}</span>
+        <span className={`font-medium min-w-0 truncate${task.redacted ? " muted" : ""}`}>{title}</span>
         {archived && <span className="muted text-[11px] shrink-0">{t("agent.backlog.archived")}</span>}
         <span className="kc-prio">P{task.priority}</span>
       </div>
@@ -553,6 +592,7 @@ function TaskCard({
       </div>
       {open && (
         <div className="kc-detail fade">
+          {task.redacted && <p className="muted text-xs mb-2">{t("agent.backlog.redactedHint")}</p>}
           {task.body && (
             <pre className="voice whitespace-pre-wrap m-0 mb-2 secondary">{task.body}</pre>
           )}
@@ -630,7 +670,7 @@ function TaskCard({
               className="btn sm"
               onClick={(e) => {
                 e.stopPropagation();
-                onShowRecording(task.id, task.title);
+                onShowRecording(task.id, title);
               }}
             >
               {t("agent.backlog.showRecording")}
@@ -667,7 +707,7 @@ function TaskCard({
                 disabled={cancel.isPending}
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (confirm(t("agent.backlog.discardConfirm", { title: task.title }))) cancel.mutate();
+                  if (confirm(t("agent.backlog.discardConfirm", { title }))) cancel.mutate();
                 }}
               >
                 {t("agent.backlog.discard")}

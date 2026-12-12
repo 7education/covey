@@ -55,6 +55,15 @@ func (s *Server) handleHire(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, a)
 		return
 	}
+	// Automatic access provisioning (#791): the agent's own credentials are
+	// created before it is hired, so that it starts with them — and a
+	// failure leaves a draft, not an employee without access.
+	if s.Orch != nil {
+		if _, err := s.Orch.ProvisionAccess(r.Context(), a); err != nil {
+			provisionErr(w, err)
+			return
+		}
+	}
 	if err := s.Registry.Hire(r.Context(), id); err != nil {
 		mapErr(w, err)
 		return
@@ -246,6 +255,12 @@ func (s *Server) handleHiringBriefStatus(w http.ResponseWriter, r *http.Request)
 	}
 	notes, err := s.Backlog.ListNotes(r.Context(), taskID)
 	if err != nil {
+		notes = nil
+	}
+	// The route takes any task of the organisation; one from a conversation
+	// the reader is not in comes without its text (conversationtasks.go).
+	if leser := s.gespraechsLeser(p); !leser.liest(r.Context(), task.ConversationID) {
+		task.Redact()
 		notes = nil
 	}
 	drafts := []agents.Agent{}

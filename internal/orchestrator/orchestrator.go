@@ -32,6 +32,7 @@ import (
 	"covey/internal/daemon"
 	"covey/internal/egress"
 	"covey/internal/engines"
+	"covey/internal/githubapp"
 	"covey/internal/guardrails"
 	"covey/internal/homestore"
 	"covey/internal/identity"
@@ -66,6 +67,9 @@ type Options struct {
 	Obs      *observability.Store
 	Rails    *guardrails.Store
 	Secrets  secrets.Store
+	// GitHubApp mints installation tokens for organisations connected through
+	// a GitHub App (shared or their own). nil = token-only, as before.
+	GitHubApp *githubapp.Service
 	// Runtimes is the capacity layer: which contract an agent works on and
 	// which of its credentials this waking phase runs on (spec/18).
 	Runtimes *runtimes.Store
@@ -121,6 +125,11 @@ type Options struct {
 	// behind it, before the platform dissolves him. 0 → default. A knob for
 	// tests, not a control.
 	StaleAfter time.Duration
+	// StandstillAfter: how long a gated heartbeat may skip an unchanged work
+	// backlog before it wakes its agent once more anyway, with a note that the
+	// state has stood still (see standstillNote). 0 → default
+	// (defaultStandstillAfter); negative = never.
+	StandstillAfter time.Duration
 	// Notify records what a person should be told about (#169). nil = the
 	// platform keeps its news to itself, which is what every installation did
 	// before this existed and what a test stack does.
@@ -533,6 +542,7 @@ func (o *Orchestrator) listenOnce(ctx context.Context) error {
 // tick is the periodic "what is due?" impulse: finds agents with open work and
 // wakes them — a pure SQL decision, no model.
 func (o *Orchestrator) tick(ctx context.Context) {
+	o.resumeBudgetPaused(ctx)
 	o.fireHeartbeats(ctx)
 	rows, err := o.Pool.Query(ctx, `SELECT DISTINCT a.id FROM agents a
 		JOIN backlog_tasks t ON t.agent_id=a.id AND t.state='open'
@@ -705,7 +715,9 @@ func (o *Orchestrator) ConsolidateWikis(ctx context.Context) (int, error) {
 // fireHeartbeats creates a backlog task for due heartbeat entries
 // (HEARTBEAT.md, materialized in agent_heartbeats). The interval form is due
 // once the interval has elapsed since last_fired_at, the time-of-day form once
-// per day from the configured time (server time). Kill switches apply as they
+// per day from the configured time (server time). An entry with a
+// nur-zwischen: window is only due inside it — outside, it is not selected at
+// all, so last_fired_at stays put and the first tick inside fires it. Kill switches apply as they
 // do on wake. Dedup: as long as a non-terminal task with the same title from
 // this heartbeat exists, no new one is created — the run still counts as
 // "fired" so that no immediate second helping follows its completion and the
@@ -720,7 +732,7 @@ func (o *Orchestrator) fireHeartbeats(ctx context.Context) {
 	}
 	defer tx.Rollback(ctx)
 
-	rows, err := tx.Query(ctx, `SELECT h.agent_id, a.org_id, h.name, h.task_body, h.only_if, h.last_work_sig,
+	rows, err := tx.Query(ctx, `SELECT h.agent_id, a.org_id, h.name, h.task_body, h.only_if, h.last_work_sig, h.woken_at,
 			EXISTS (SELECT 1 FROM backlog_tasks t
 				WHERE t.agent_id=h.agent_id AND t.title=h.name
 				  AND (t.origin='heartbeat' OR t.origin LIKE 'continuation:%')
@@ -733,6 +745,7 @@ func (o *Orchestrator) fireHeartbeats(ctx context.Context) {
 		        AND h.last_fired_at + make_interval(secs => h.every_seconds) <= now())
 		    OR (h.daily_at IS NOT NULL AND CURRENT_TIME >= h.daily_at
 		        AND h.last_fired_at::date < CURRENT_DATE))
+		  AND `+agents.HeartbeatInWindowSQL+`
 		FOR UPDATE OF h SKIP LOCKED`)
 	if err != nil {
 		o.Log.Warn("heartbeat query", "err", err)
@@ -742,12 +755,13 @@ func (o *Orchestrator) fireHeartbeats(ctx context.Context) {
 		agentID, orgID     uuid.UUID
 		name, body, onlyIf string
 		lastSig            string
+		wokenAt            *time.Time
 		pending            bool
 	}
 	var dues []due
 	for rows.Next() {
 		var d due
-		if err := rows.Scan(&d.agentID, &d.orgID, &d.name, &d.body, &d.onlyIf, &d.lastSig, &d.pending); err != nil {
+		if err := rows.Scan(&d.agentID, &d.orgID, &d.name, &d.body, &d.onlyIf, &d.lastSig, &d.wokenAt, &d.pending); err != nil {
 			rows.Close()
 			o.Log.Warn("heartbeat scan", "err", err)
 			return
@@ -782,14 +796,12 @@ func (o *Orchestrator) fireHeartbeats(ctx context.Context) {
 		}
 		if d.onlyIf != "" {
 			has, sig := o.heartbeatHasWork(ctx, d.agentID, d.orgID, d.onlyIf)
-			if has && sig != "" && sig != d.lastSig {
-				o.rememberWorkSignature(ctx, d.agentID, d.name, sig)
-			} else if !has && d.lastSig != "" {
-				// Backlog worked off — reset the signature so the same state may
-				// wake the agent again later.
-				o.rememberWorkSignature(ctx, d.agentID, d.name, "")
-			}
 			if !has {
+				if d.lastSig != "" {
+					// Backlog worked off — reset the signature so the same state
+					// may wake the agent again later.
+					o.rememberWorkSignature(ctx, d.agentID, d.name, "")
+				}
 				o.Log.Info("heartbeat skipped: no work", "agent", d.agentID, "name", d.name, "system", d.onlyIf)
 				continue
 			}
@@ -797,14 +809,69 @@ func (o *Orchestrator) fireHeartbeats(ctx context.Context) {
 			// that way deliberately. Only a CHANGE wakes it again — otherwise it
 			// would have to comment just to switch off its own alarm clock.
 			if sig != "" && sig == d.lastSig {
-				o.Log.Info("heartbeat skipped: work backlog unchanged",
-					"agent", d.agentID, "name", d.name, "system", d.onlyIf)
-				continue
+				if !o.standstillDue(d.wokenAt) {
+					if d.wokenAt == nil {
+						o.markWoken(ctx, d.agentID, d.name)
+					}
+					o.Log.Info("heartbeat skipped: work backlog unchanged",
+						"agent", d.agentID, "name", d.name, "system", d.onlyIf)
+					continue
+				}
+				// The same backlog for longer than StandstillAfter: whoever was
+				// to move it has not. Wake the agent once more and say so,
+				// instead of letting the work lie until a person notices.
+				o.Log.Info("heartbeat fired: work backlog unchanged for too long",
+					"agent", d.agentID, "name", d.name, "system", d.onlyIf, "since", d.wokenAt)
+				d.body += standstillNote
 			}
+			// The state it fires on, and what was handled before: the refresh
+			// after the run advances item by item from these two (#764).
+			o.rememberFiredSignature(ctx, d.agentID, d.name, sig, d.lastSig)
 		}
 		if _, err := o.Backlog.Create(ctx, d.orgID, d.agentID, d.name, d.body, "heartbeat", 0); err != nil {
 			o.Log.Warn("create heartbeat task", "agent", d.agentID, "name", d.name, "err", err)
+			continue
 		}
+		o.markWoken(ctx, d.agentID, d.name)
+	}
+}
+
+// defaultStandstillAfter is how long an unchanged work backlog may keep a
+// gated heartbeat asleep. A day: long enough that a colleague or a person had
+// a fair chance to answer, short enough that a stuck handoff costs a day and
+// not a week.
+const defaultStandstillAfter = 24 * time.Hour
+
+// standstillNote is appended to the task of a heartbeat that fires only
+// because its backlog has not changed for StandstillAfter.
+const standstillNote = "\n\n---\nHinweis der Plattform: Dein Arbeitsstand hat sich seit über einem Tag nicht verändert. " +
+	"Prüfe, woran es hängt (wartest du auf jemanden, wartet jemand auf dich, ist ein Merge Request im Konflikt oder ohne Pipeline?), " +
+	"und bring es selbst voran. Kannst du es nicht lösen, übergib es ausdrücklich an den, der es lösen kann (zuweisen und kommentieren), " +
+	"statt weiter zu warten."
+
+// standstillDue reports whether a gated heartbeat that would skip an unchanged
+// backlog has slept long enough to be woken anyway. An unknown wake time
+// starts the clock instead of firing: after the upgrade every heartbeat would
+// otherwise fire at once.
+func (o *Orchestrator) standstillDue(wokenAt *time.Time) bool {
+	after := o.StandstillAfter
+	if after == 0 {
+		after = defaultStandstillAfter
+	}
+	if after < 0 || wokenAt == nil {
+		return false
+	}
+	return time.Since(*wokenAt) >= after
+}
+
+// markWoken records that a heartbeat woke its agent now (or starts the
+// standstill clock). Best effort: if it fails, the standstill wake comes at
+// most one tick early or late.
+func (o *Orchestrator) markWoken(ctx context.Context, agentID uuid.UUID, name string) {
+	if _, err := o.Pool.Exec(ctx,
+		"UPDATE agent_heartbeats SET woken_at=now() WHERE agent_id=$1 AND name=$2",
+		agentID, name); err != nil {
+		o.Log.Warn("record heartbeat wake", "agent", agentID, "name", name, "err", err)
 	}
 }
 
@@ -852,14 +919,23 @@ func (o *Orchestrator) heartbeatHasWork(ctx context.Context, agentID, orgID uuid
 		return true, ""
 	}
 	var cred target.Credential
-	if d, _ := target.Describe(system); !d.NoCredentials {
+	appCred, viaApp := target.Credential{}, false
+	if system == "github" {
+		appCred, viaApp = o.githubAppPollCredential(ctx, orgID, agentID)
+	}
+	if viaApp {
+		cred = appCred
+	} else if d, _ := o.Targets.Describe(ctx, orgID, system); !d.NoCredentials {
+		// The same rules as the broker: an optional secret is passed on when it
+		// is stored and not missed when it is not, and a plugin that brings its
+		// endpoint along does not need <name>_url.
 		token, err := o.Secrets.Resolve(ctx, orgID, agentID, system+"_token")
-		if err != nil {
+		if err != nil && !d.CredentialsOptional {
 			o.Log.Warn("nur-wenn: secret missing — firing anyway", "system", system, "err", err)
 			return true, ""
 		}
 		baseURL, err := o.Secrets.Resolve(ctx, orgID, agentID, system+"_url")
-		if err != nil {
+		if err != nil && !d.CredentialsOptional && !d.BaseURLOptional {
 			o.Log.Warn("nur-wenn: secret missing — firing anyway", "system", system, "err", err)
 			return true, ""
 		}
@@ -868,6 +944,12 @@ func (o *Orchestrator) heartbeatHasWork(ctx context.Context, agentID, orgID uuid
 	}
 	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	// The URL is the organisation's; the request is the control plane's (#692).
+	cctx, err = orgURLContext(cctx, cred.BaseURL)
+	if err != nil {
+		o.Log.Warn("nur-wenn: check failed — firing anyway", "system", system, "kind", kind, "err", err)
+		return true, ""
+	}
 	// The work check is a target-system request made from the control plane —
 	// with an agent sink so it is attributable in the request log instead of
 	// anonymous.
@@ -945,6 +1027,10 @@ func (o *Orchestrator) rememberWorkSignature(ctx context.Context, agentID uuid.U
 // note id and immediately wakes the same heartbeat again. Empty signatures
 // remain fail-open and therefore never overwrite a usable watermark.
 //
+// For a plugin that signs item by item, only the items the run worked on
+// advance (advancedWatermark, #764): the state after a run that stopped early
+// also lists the cases it left, and those must stay new.
+//
 // The state after the run, however, also contains what arrived from OUTSIDE
 // while the run was going on, and authorship cannot tell the two apart under a
 // shared identity (that is the whole reason the level check exists). Whatever
@@ -986,7 +1072,7 @@ func (o *Orchestrator) refreshWorkSignature(ctx context.Context, agentID, orgID 
 	if !has {
 		o.rememberWorkSignature(ctx, agentID, name, "")
 	} else if sig != "" {
-		o.rememberWorkSignature(ctx, agentID, name, sig)
+		o.rememberWorkSignature(ctx, agentID, name, o.advancedWatermark(ctx, agentID, orgID, name, condition, sig))
 	}
 }
 
@@ -2457,6 +2543,8 @@ func (o *Orchestrator) processTask(ctx context.Context, agent agents.Agent, link
 			if o.Secrets != nil && repoSystem != "" {
 				if tok, err := o.Secrets.Get(ctx, agent.OrgID, repoSystem+"_token"); err == nil && strings.TrimSpace(tok) != "" {
 					canFile = true
+				} else if repoSystem == "github" && o.githubAppInstalled(ctx, agent.OrgID) {
+					canFile = true
 				}
 			}
 			if section := agents.PlatformRepoDoc(repoSystem, repoProject, ref, istTag,
@@ -3069,32 +3157,6 @@ func continuationInput(handover string) string {
 	return in
 }
 
-// enforceBudget checks the budget caps (agent field + budget_limit guard
-// rails). Exceeding them pauses the agent (fail-closed) and stops the run.
-func (o *Orchestrator) enforceBudget(ctx context.Context, agent agents.Agent, link DaemonLink, taskID uuid.UUID, s *session) error {
-	summary, err := o.Obs.CostByAgent(ctx, agent.ID)
-	if err != nil {
-		return nil
-	}
-	limit := agent.BudgetUSD
-	if rules, err := o.Rails.List(ctx, agent.OrgID); err == nil {
-		if rl := guardrails.BudgetLimit(rules, agent.ID); rl > 0 && (limit == 0 || rl < limit) {
-			limit = rl
-		}
-	}
-	if limit <= 0 || summary.TotalUSD < limit {
-		return nil
-	}
-	_ = o.Obs.Record(ctx, agent.OrgID, agent.ID, &taskID, observability.KindGuardrail,
-		map[string]any{"rule": "budget_limit", "limit_usd": limit, "spent_usd": summary.TotalUSD, "action": "agent paused"})
-	_ = o.Registry.SetKilled(ctx, agent.ID, true)
-	s.killed = true
-	_, _ = o.Backlog.Reopen(ctx, taskID, "budget exceeded — agent paused")
-	_ = o.sendMsg(ctx, link, daemon.TypeKill, map[string]string{"reason": "budget"})
-	o.notifyBudget(ctx, agent, summary.TotalUSD, limit)
-	return fmt.Errorf("%w (%.4f ≥ %.4f USD)", errBudgetExceeded, summary.TotalUSD, limit)
-}
-
 // errBudgetExceeded marks the budget stop: the task is open again, the agent is
 // paused — not a failed completion.
 var errBudgetExceeded = errors.New("budget exceeded")
@@ -3427,6 +3489,17 @@ func truncateRunes(s string, n int) string {
 // brokerCredential is the broker decision (spec/04): authorization per
 // ACCESS.md, guard rails, then short-lived pass-through from the SecretStore.
 func (o *Orchestrator) brokerCredential(ctx context.Context, agent agents.Agent, req daemon.RequestCredential) daemon.InjectCredentials {
+	out := o.brokerCredentialFor(ctx, agent, req)
+	if out.Granted {
+		// Who acts travels with the credential: a plugin whose agents share one
+		// identity (a GitHub App) names the agent as author and signature, and
+		// leaves the marker an answer is routed back by.
+		out.ActorSlug, out.ActorName, out.ActorOrg = agent.Slug, agent.DisplayName, o.orgName(ctx, agent.OrgID)
+	}
+	return out
+}
+
+func (o *Orchestrator) brokerCredentialFor(ctx context.Context, agent agents.Agent, req daemon.RequestCredential) daemon.InjectCredentials {
 	deny := func(reason string) daemon.InjectCredentials {
 		_ = o.Obs.Record(ctx, agent.OrgID, agent.ID, nil, observability.KindCredential,
 			map[string]any{"system": req.System, "granted": false, "reason": reason})
@@ -3457,8 +3530,10 @@ func (o *Orchestrator) brokerCredential(ctx context.Context, agent agents.Agent,
 	// Local systems (NoCredentials, e.g. the dev plugin) need no secrets — the
 	// actions run entirely inside the sandbox. The checks above (ACCESS.md,
 	// activation, guard rails) still apply; what is granted is an empty
-	// credential.
-	if d, ok := target.Describe(req.System); ok && d.NoCredentials {
+	// credential. A wasm plugin declaring credentials "none" lands here too:
+	// it reaches only the hosts it declares, and those never get a token.
+	desc, described := o.Targets.Describe(ctx, agent.OrgID, req.System)
+	if described && desc.NoCredentials {
 		_ = o.Obs.Record(ctx, agent.OrgID, agent.ID, nil, observability.KindCredential,
 			map[string]any{"system": req.System, "granted": true, "local": true})
 		return daemon.InjectCredentials{RequestID: req.RequestID, System: req.System,
@@ -3468,7 +3543,7 @@ func (o *Orchestrator) brokerCredential(ctx context.Context, agent agents.Agent,
 	// e.g. an NVD API key that lifts the public rate limit): a missing secret
 	// must not deny — the plugin works without one, only more slowly. Whatever
 	// is stored is passed on.
-	if d, ok := target.Describe(req.System); ok && d.CredentialsOptional {
+	if described && desc.CredentialsOptional {
 		token, _ := o.Secrets.Resolve(ctx, agent.OrgID, agent.ID, req.System+"_token")
 		baseURL, _ := o.Secrets.Resolve(ctx, agent.OrgID, agent.ID, req.System+"_url")
 		ca := o.brokerCA(ctx, agent, req.System)
@@ -3491,6 +3566,14 @@ func (o *Orchestrator) brokerCredential(ctx context.Context, agent agents.Agent,
 		return daemon.InjectCredentials{RequestID: req.RequestID, System: req.System,
 			Granted: true, Token: token, BaseURL: baseURL, CA: ca, TTLSecs: int(o.DaemonTokenTTL.Seconds())}
 	}
+	if req.System == "github" {
+		if cred, used := o.githubAppCredential(ctx, agent, req); used {
+			if !cred.Granted {
+				return deny(cred.Reason)
+			}
+			return cred
+		}
+	}
 	token, err := o.Secrets.Resolve(ctx, agent.OrgID, agent.ID, req.System+"_token")
 	if err != nil {
 		return deny("no secret stored or assigned: " + req.System + "_token")
@@ -3501,7 +3584,7 @@ func (o *Orchestrator) brokerCredential(ctx context.Context, agent agents.Agent,
 	// does not need at all.
 	baseURL, err := o.Secrets.Resolve(ctx, agent.OrgID, agent.ID, req.System+"_url")
 	if err != nil {
-		if d, ok := target.Describe(req.System); !ok || !d.BaseURLOptional {
+		if !described || !desc.BaseURLOptional {
 			return deny("no secret stored or assigned: " + req.System + "_url")
 		}
 		baseURL = ""

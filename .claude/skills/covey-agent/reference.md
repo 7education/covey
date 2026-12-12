@@ -19,6 +19,8 @@ An agent bundle is a JSON file. Mandatory are `kind`, `version`, `agent.slug`,
                                           // does not know is rejected on import
     "max_turns": 0,                       // optional, 0 = default (30)
     "budget_usd": 0,                      // optional, 0 = no cap (kill switch on exceeding it)
+    "budget_period": "lifetime",          // optional, "lifetime" (default) or "month": the cap per calendar
+                                          // month; the budget pause then lifts on the first of the next month
     "supervisor_email": "",               // optional, assigns the manager
     "webhook_enabled": false,             // optional, generates a fresh token on import
     "warm_sandbox": false                 // optional, keeps the sandbox live between runs (dev/test only)
@@ -79,6 +81,9 @@ special cases, checklists, templates, reference tables.
 - **ACCESS.md** — access, one line per system: `- system: <name> scope: <a>,<b>`.
 - **HEARTBEAT.md** — triggers, one line per trigger:
   `- alle: <interval> nur-wenn: <system>:<kind> titel: <short> aufgabe: <concrete>`.
+  Optional `nur-zwischen: HH:MM-HH:MM [Zone]` limits an entry to a time of day
+  (e.g. `08:00-18:00 Europe/Berlin`; may wrap midnight). A day and a night
+  cadence are two entries with complementary windows and their own titles.
   The keys are German because a parser reads them — they are the data format, not text.
 
 ## Target-system catalogue
@@ -92,12 +97,12 @@ Frequently used:
 
 | System | Scopes (ACCESS) | What for / core actions |
 |---|---|---|
-| `gitlab` | `read,write,comment` | Issues/MRs: list_issues (including `milestone`, `assignee`), get_issue, checkout, read_file, create_issue, comment, list_notes, assign, set_labels, set_state, commit, create_merge_request, comment_mr, approve_mr, upload, download_upload. Heartbeat: `nur-wenn: gitlab:issues` (any open issue in scope), `gitlab:issues:assigned` (the bot's own), `gitlab:issues:assignee:<username>[:<group/project>]` (a person's queue, optionally one project), `gitlab:issues:project:<group/project>` (one project), `gitlab:mr`, `gitlab:review` |
+| `gitlab` | `read,write,comment` | Issues/MRs: list_issues (including `milestone`, `assignee`), get_issue, checkout, read_file, create_issue, comment, list_notes, assign, set_labels, set_state, commit, create_merge_request, comment_mr, approve_mr, upload, download_upload. Heartbeat: `nur-wenn: gitlab:issues` (any open issue in scope), `gitlab:issues:assigned` (the bot's own), `gitlab:issues:assignee:<username>[:<group/project>]` (a person's queue, optionally one project), `gitlab:issues:project:<group/project>` (one project), `gitlab:mr` (own MRs with feedback or in conflict), `gitlab:review`, `gitlab:mrs:assigned` (MRs handed to the bot), `gitlab:inbox` (assigned issues and MRs together, for a Posteingang heartbeat) |
 | `jira` | `read,write,comment` | The board beside the repository: search_issues (JQL), get_issue, list_comments, list_transitions, transition (by transition OR status name), assign, comment, update_issue (custom fields by their name), create_issue, link_issues, log_work, list_attachments, download_attachment, attach_file. Cloud and Data Center from one credential; give a developer agent `jira` AND `gitlab`/`github` — Jira holds the ticket, not the code, and the issue key in front of every commit message is what ties them together |
 | `confluence` | `read,write,comment` | The company's documentation: search (words or CQL), get_page (by id or title), list_children, list_comments, list_attachments, download_attachment, append_to_page, update_page, create_page, comment, add_labels, attach_file. Pages arrive and leave as Markdown. NOT a source of work — no heartbeat entry belongs to it; pair it with `jira` or `gitlab` |
 | `email` | `read,write` | IMAP/SMTP: list_unread, get_message, reply, mark_seen, get_attachment (the attachment into the sandbox, then the read tool/vision) |
 | `dev` | `exec,processes` | The sandbox shell: exec, start/stop/logs/list (bring a dev server up) |
-| `browser` | `navigate,content,screenshot,click,type` | Headless Chrome; CSS + `:has-text("…")`; screenshot with `highlight`+`label` |
+| `browser` | `navigate,content,screenshot,click,type,viewport,scroll,press,hover,select,emulate,console` | Headless Chrome; CSS + `:has-text("…")`; screenshot with `highlight`+`label`; `viewport` presets run phones/tablets as real mobile devices; `emulate` = dark mode, reduced motion, contrast, vision, locale, time zone; `console` = page errors and failed requests |
 | `teams` | see SetupDoc | Microsoft Teams |
 | `zammad` | `read,write,comment` | Zammad tickets (spec/13): list_tickets (the tickets assigned to an owner — `me`, `nobody`, a login — in new/open states), search_tickets, get_ticket, list_articles, reply (internal:true = a note, false = the customer reads it), set_state, assign, escalate. Heartbeat: `nur-wenn: zammad:assigned` (own user), `zammad:unassigned`, `zammad:owner:<login>` (that person's queue plus the agent's own). Webhook optional |
 | `sharepoint` | see SetupDoc | SharePoint / Teams files |

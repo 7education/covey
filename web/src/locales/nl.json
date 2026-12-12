@@ -64,12 +64,12 @@
     "templates": "Sjablonen",
     "org": "Organigram",
     "costs": "Kosten",
-    "setup": "Inrichting",
-    "control": "Toezicht",
-    "guardrails": "Vangrails",
-    "secrets": "Geheimen",
-    "targets": "Doelsystemen",
-    "egress": "Uitgaand verkeer",
+    "setup": "Hulpmiddelen",
+    "control": "Beveiliging",
+    "guardrails": "Regels",
+    "secrets": "Inloggegevens",
+    "targets": "Gekoppelde systemen",
+    "egress": "Internettoegang",
     "platform": "Platform",
     "users": "Gebruikers",
     "organizations": "Organisaties",
@@ -77,20 +77,21 @@
     "logout": "Uitloggen",
     "userMenu": "Gebruikersmenu",
     "profile": "Profiel en instellingen",
-    "audit": "Audit",
-    "requests": "Verzoeken",
+    "audit": "Logboek",
+    "requests": "Verkeer",
     "skills": "Vaardigheden",
     "voices": "Stemmen",
     "setupPage": "Inrichting",
     "inbox": "Postvak in",
-    "administrationSection": "Beheer",
-    "administration": "Organisatie",
+    "administrationSection": "Organisatie",
+    "administration": "Instellingen",
     "approvals": "Goedkeuringen",
     "infrastructure": "Infrastructuur",
     "apps": "covey-app",
     "helpShort": "Help",
     "menu": "Menu",
-    "workflows": "Workflows"
+    "workflows": "Workflows",
+    "members": "Leden"
   },
   "costs": {
     "title": "Kosten en tokens",
@@ -237,7 +238,7 @@
     }
   },
   "audit": {
-    "title": "Audit",
+    "title": "Logboek",
     "count": "{{count}} regels",
     "lead": "Wat mensen met het platform deden — de tegenhanger van de opname, die de agenten toont. Er staat in wie wat wanneer aanraakte; de inhoud ontbreekt met opzet, want daarin zouden geheime waarden belanden.",
     "searchPlaceholder": "Zoeken (pad, persoon, methode)",
@@ -382,6 +383,10 @@
     "slug": "Slug",
     "budget": "Budget",
     "guided": {
+      "configRole": "Rol",
+      "configResponsibilities": "Verantwoordelijkheden",
+      "configOrganisation": "Organisatie",
+      "configSupervisor": "Leidinggevende: {{name}}. Escaleer naar deze persoon.",
       "step": {
         "who": "Wie",
         "job": "Taak",
@@ -427,7 +432,13 @@
     "colSlug": "Slug",
     "colEngine": "Engine",
     "colBudget": "Budget",
-    "colState": "Status"
+    "colState": "Status",
+    "selectApplications": "Selecteren",
+    "hireSelected": "Selectie aannemen ({{count}})",
+    "hireSelectedResult": "{{ok}} aangenomen, {{failed}} niet aangenomen",
+    "selectApplication": "{{name}} selecteren",
+    "selectCancel": "Annuleren",
+    "notReady": "niet klaar: {{why}}"
   },
   "agent": {
     "notFound": "Agent niet gevonden.",
@@ -509,7 +520,11 @@
       "runs": "LLM-runs",
       "budget": "Budget",
       "noCap": "geen plafond",
-      "cached": "waarvan {{n}} uit de cache"
+      "cached": "waarvan {{n}} uit de cache",
+      "budgetSpent": "{{spent}} van {{cap}}",
+      "budgetSpentMonth": "{{spent}} van {{cap}} deze maand",
+      "perMonth": "per maand",
+      "resumesOn": "gaat verder op {{date}}"
     },
     "backlog": {
       "newTask": "Nieuwe taak",
@@ -525,6 +540,11 @@
       "editColumns": "Kolommen bewerken",
       "doneEditing": "Klaar",
       "noStageColumn": "Geen fase",
+      "stageNames": {
+        "backlog": "Backlog",
+        "inProgress": "Bezig",
+        "done": "Klaar"
+      },
       "empty": "De backlog is leeg.",
       "archived": "gearchiveerd",
       "waitingOn": "wacht op {{key}}",
@@ -548,6 +568,8 @@
       "originAgent": "aangemaakt door {{slug}}",
       "originHeartbeat": "hartslag",
       "parentTask": "hoofdtaak",
+      "redactedTitle": "Taak uit een gesprek",
+      "redactedHint": "Deze taak komt uit een gesprek waar je geen lid van bent. De tekst en het resultaat blijven bij de leden van het gesprek.",
       "cost": "Kosten",
       "costHint": "Wat de run van deze taak tot nu toe heeft gekost — uit {{n}} posten",
       "costEntries": "uit {{n}} posten",
@@ -577,8 +599,8 @@
       "emptyAll": "Nog geen opname."
     },
     "heartbeat": {
-      "desc": "Terugkerende taken uit HEARTBEAT.md (tabblad Config). Het controlevlak maakt achterstallige runs automatisch als backlogtaken aan — de tijdlijn toont de komende 24 uur. Tijden zijn servertijd.",
-      "noHeartbeats": "Geen hartslagen vastgelegd. Voeg in het tabblad Config een bestand HEARTBEAT.md toe, bijv. - alle: 30m titel: Postvak nakijken aufgabe: … .",
+      "desc": "Terugkerende taken uit HEARTBEAT.md (tabblad Gedrag). Het controlevlak maakt achterstallige runs automatisch als backlogtaken aan — de tijdlijn toont de komende 24 uur. Tijden zijn servertijd.",
+      "noHeartbeats": "Geen hartslagen vastgelegd. Voeg in het tabblad Gedrag een bestand HEARTBEAT.md toe, bijv. - alle: 30m titel: Postvak nakijken aufgabe: … .",
       "taskOpen": "Taak open",
       "taskOpenHint": "De taak van de vorige run is nog niet af — tot dan wordt er geen nieuwe run aangemaakt.",
       "lastRun": "laatste run {{delta}} geleden",
@@ -594,6 +616,10 @@
       "schedule_daily": "dagelijks om {{time}}",
       "onlyIf": "alleen als {{system}} werk meldt",
       "onlyIfHint": "Voor elke run vraagt het controlevlak aan het doelsysteem {{system}} of er werk is (bijvoorbeeld ongelezen post) — anders wordt de run overgeslagen zonder de agent te wekken.",
+      "window": "alleen {{window}}",
+      "windowHint": "Vuurt alleen tussen {{window}} ({{zone}}). Daarbuiten is de heartbeat niet aan de beurt; de eerste tik binnen het venster vuurt hem.",
+      "serverZone": "servertijd",
+      "outsideWindow": "Buiten het tijdvenster {{window}} — de eerste tik binnen het venster start de run.",
       "system": "Platform",
       "systemHint": "Platformbrede standaardhartslag (niet uit HEARTBEAT.md) — per agent te overschrijven met een gelijknamige regel in HEARTBEAT.md.",
       "pausedWhileStopped": "gepauzeerd — de agent is gestopt, de planner vuurt niet",
@@ -617,14 +643,11 @@
       "templateName": "Naam van het sjabloon",
       "templateDesc": "Beschrijving (optioneel)",
       "saveBtn": "Opslaan",
-      "exportBundle": "Als bundel exporteren",
-      "importBundle": "Bundel importeren (alleen config)",
-      "importConfirm": "De config van deze agent overschrijven met die uit de bundel? Alleen de configuratiebestanden worden toegepast (als nieuwe versie) — profielgegevens, geheimen en vangrails blijven ongewijzigd.",
+      "exportBundle": "Exporteren",
+      "importBundle": "Importeren",
+      "importConfirm": "De configuratie van deze agent vervangen door die uit het bestand? Ze wordt als nieuwe versie opgeslagen; profiel, inloggegevens en regels blijven ongewijzigd.",
       "importInvalidJson": "Ongeldige JSON — geen geldige bundel.",
-      "newVersion": "Nieuwe versie opslaan",
       "cancel": "Annuleren",
-      "versionInfo": "Config as code: elke wijziging maakt een nieuwe versie{{version}}.",
-      "currentVersion": " — huidig v{{v}}",
       "assist": {
         "title": "AI-assistent",
         "hint": "Beschrijf wat de agent zou moeten doen of wat er niet klopt aan zijn gedrag. De assistent stelt configuratiewijzigingen als concept voor — ze gelden pas als u een nieuwe versie opslaat.",
@@ -634,6 +657,55 @@
         "apply": "Toepassen op {{file}}",
         "applied": "toegepast",
         "reset": "Nieuw gesprek"
+      },
+      "intro": "Wat de agent vóór elk werk leest. Elke wijziging wordt als nieuwe versie opgeslagen.",
+      "versionNow": "Huidige versie: {{v}}.",
+      "doc": {
+        "soul": {
+          "title": "Rol en opdracht",
+          "desc": "Wie de agent is, wat hij doet en hoe hij klinkt.",
+          "placeholder": "Wie ben je, wat is je opdracht, hoe spreek je, waar liggen je grenzen?"
+        },
+        "playbooks": {
+          "title": "Werkwijze",
+          "desc": "Hoe hij typische taken stap voor stap afhandelt.",
+          "placeholder": "## Een verzoek afhandelen\n1. …"
+        },
+        "capabilities": {
+          "title": "Verantwoordelijkheden",
+          "desc": "Waarvoor hij verantwoordelijk is – en uitdrukkelijk niet.",
+          "placeholder": "- Verantwoordelijk voor …\n- Niet verantwoordelijk voor …"
+        },
+        "org": {
+          "title": "Contactpersonen",
+          "desc": "Bij wie hij terechtkan als iets onduidelijk is.",
+          "placeholder": "Vragen over facturen: boekhouding …"
+        },
+        "heartbeat": {
+          "title": "Terugkerende taken",
+          "desc": "Gebruik één regel per taak. Gebruik elke: voor een interval of dagelijks: voor een vast tijdstip.",
+          "placeholder": "- elke: 30m titel: Inbox controleren taak: Bekijk nieuwe berichten."
+        }
+      },
+      "edit": "Bewerken",
+      "add": "Toevoegen",
+      "done": "Klaar",
+      "changed": "gewijzigd",
+      "more": "Meer bestanden",
+      "moreDesc": "Als tekst, meestal op hun eigen pagina beheerd: {{files}}",
+      "openThere": "Daar openen",
+      "unsavedTitle": "Niet-opgeslagen wijzigingen",
+      "discard": "Verwerpen",
+      "saveVersion": "Opslaan als versie {{v}}",
+      "share": "Sjabloon en delen",
+      "shareDesc": "De configuratie opslaan als sjabloon voor nieuwe agents of als bestand doorgeven.",
+      "importOverwrite": "Overschrijven",
+      "where": {
+        "access": "Toegang tot gekoppelde systemen, beheerd onder ‘Tools & Skills’. Een wijziging hier werkt daar door en vereist de beveiligingsrol.",
+        "egress": "Internettoegang, beheerd onder ‘Internettoegang’. Een wijziging hier werkt daar door en vereist de beveiligingsrol.",
+        "kpis": "Kengetallen voor het werkdossier. De agent ziet ze zelf niet.",
+        "tone": "Toon en stijl waaraan zijn teksten worden gemeten.",
+        "other": "Nog een bestand van de configuratie."
       }
     },
     "memory": {
@@ -771,7 +843,9 @@
       "savedOk": "{{key}} opgeslagen.",
       "agentOwn": "agent-eigen",
       "noOwn": "Nog geen agent-eigen geheimen.",
-      "delete": "Verwijderen"
+      "delete": "Verwijderen",
+      "provisioned": "door covey aangemaakt",
+      "provisionedHint": "covey heeft dit token bij het aannemen van de agent aangemaakt en trekt het in wanneer de agent wordt verwijderd."
     },
     "settings": {
       "profile": "Profiel",
@@ -803,7 +877,10 @@
       "recordingHint": "Hoe diep deze agent wordt opgenomen. Kan de ondergrens van de organisatie alleen verdiepen, nooit eronder zakken. Schermafbeeldingen alleen bij “volledig”.",
       "budget": "Budget (USD)",
       "budgetPlaceholder": "0 = geen plafond",
-      "budgetHint": "Noodstop bij budgetoverschrijding — de taak gaat terug naar de backlog.",
+      "budgetHint": "Is het budget op, dan pauzeert de agent en gaat de taak terug naar de backlog. Met een maandbudget gaat hij op de eerste van de volgende maand verder.",
+      "budgetPeriod": "Budgetperiode",
+      "budgetLifetime": "in totaal",
+      "budgetMonth": "per maand",
       "warmSandbox": "Warme sandbox",
       "warmOn": "aan — de sandbox blijft tussen runs in leven",
       "warmOff": "uit — de sandbox is vluchtig",
@@ -858,7 +935,12 @@
         "oversightHint": "Hoe diep hij wordt opgenomen, wat hij mag uitgeven, en wat u bij twijfel exporteert."
       },
       "recordingRetention": "Transcript bewaren (dagen)",
-      "recordingRetentionHint": "Leeg = zoals de organisatie. Een getal verlengt alleen; korter dan de organisatie kan niet. 0 = voor altijd."
+      "recordingRetentionHint": "Leeg = zoals de organisatie. Een getal verlengt alleen; korter dan de organisatie kan niet. 0 = voor altijd.",
+      "subSchedule": "Planning",
+      "subTrigger": "Triggers",
+      "subBehaviour": "Gedrag",
+      "subEgress": "Internettoegang",
+      "subSecrets": "Inloggegevens"
     },
     "skills": {
       "desc": "De vaardigheden die deze agent heeft — de eigen plus die uit de bibliotheek zijn gekoppeld. Precies deze lijst wordt voor elke run in zijn home geschreven; van elk item blijft alleen de beschrijving permanent in de context.",
@@ -899,6 +981,8 @@
       "undone": "ongedaan gemaakt"
     },
     "lint": {
+      "ignoredHeartbeatSchedule": "Deze regel lijkt op een planning, maar Covey heeft er geen terugkerende taak voor ingepland.",
+      "ignoredHeartbeatScheduleHint": "Controleer de sleutels voor het schema en de titel en zet ze op dezelfde regel. Voorbeeld: - dagelijks: 07:00 titel: Dagelijkse controle.",
       "title": "Configuratie: {{count}} bevinding(en)"
     },
     "performance": {
@@ -1007,7 +1091,8 @@
       "proposal": "Voorstel",
       "finding": "Bevinding",
       "issue": "Melding",
-      "tool_request": "Gereedschapsverzoek"
+      "tool_request": "Gereedschapsverzoek",
+      "question": "Vraag"
     },
     "status": {
       "pending": "Open",
@@ -1016,7 +1101,9 @@
       "expired": "Verlopen",
       "accepted": "Aangenomen",
       "rejected": "Afgewezen"
-    }
+    },
+    "agentAsks": "De agent wacht op uw antwoord.",
+    "answerInThread": "Antwoorden in het gesprek"
   },
   "improvements": {
     "by": "van {{name}} ·",
@@ -1035,14 +1122,19 @@
     "appliedAs": "Toegepast als versie {{v}}"
   },
   "guardrails": {
-    "title": "Vangrails",
-    "subtitle": "centraal afgedwongen, fail-closed",
+    "title": "Regels",
+    "subtitle": "Grenzen die voor alle agents gelden — en waar ze niet omheen kunnen",
     "desc": "Regels gelden buiten de engine — bij de broker en in de gereedschapslaag. Een nauwere reikwijdte kan regels aanscherpen; een globale weigerregel kan nooit worden losgelaten. Gepauzeerde regels blijven bewaard maar gelden niet.",
     "noneByDefault": "Geen regels vastgelegd — standaard blijft de broker fail-closed.",
     "paused": "gepauzeerd",
     "ruleType": "Soort regel",
     "pattern": "Patroon",
     "cap": "Plafond (USD)",
+    "period": "Periode",
+    "periods": {
+      "lifetime": "in totaal",
+      "month": "per maand"
+    },
     "scope": "Geldt voor",
     "allAgents": "alle agenten (globaal)",
     "onlyAgent": "alleen {{name}}",
@@ -1241,6 +1333,16 @@
       "org": "Elke collega van de organisatie",
       "department": "Alleen collega's van de eigen afdeling",
       "adminOnly": "Alleen een org-admin wijzigt dit."
+    },
+    "accessProvisioning": {
+      "title": "Automatische toegangsverlening",
+      "hint": "Aan: wanneer een agent wordt aangenomen, maakt covey in elk systeem uit zijn ACCESS.md dat het ondersteunt een eigen token aan (GitLab: een group access token, Reporter bij alleen-lezen-scopes, Developer bij write of comment — nooit meer), slaat het op als eigen secret van de agent en vernieuwt het voordat het verloopt. Het verwijderen van de agent trekt het token in; stoppen niet. Een agent met een eigen token blijft ongemoeid. Per systeem zijn organisatiesecrets nodig, hieronder vermeld.",
+      "off": "Uit — tokens worden met de hand aangemaakt",
+      "on": "Aan — covey maakt agenttokens aan en trekt ze in",
+      "noSystems": "Geen ingeschakeld doelsysteem ondersteunt automatische verlening.",
+      "needs": "vereist",
+      "ready": "gereed",
+      "missing": "ontbreekt: {{keys}}"
     }
   },
   "orgs": {
@@ -1284,10 +1386,24 @@
     "noDirect": "geen",
     "supervisedAgents": "begeleide agenten",
     "noAgents": "geen",
-    "readOnlyHint": "Profielen van andere mensen beheert een beheerder onder “Gebruikers”.",
+    "readOnlyHint": "Profielen van anderen worden door het beheer onder „Leden” bijgehouden.",
     "photoChange": "Foto wijzigen",
     "photoRemove": "Foto verwijderen",
-    "photoFailed": "De foto kon niet worden opgeslagen. JPEG en PNG tot 12 MB zijn toegestaan."
+    "photoFailed": "De foto kon niet worden opgeslagen. JPEG en PNG tot 12 MB zijn toegestaan.",
+    "access": "Rol en toegang",
+    "roleChange": "Wijzigen",
+    "roleSave": "Rol opslaan",
+    "roleHint": "De nieuwe rol geldt meteen, ook in sessies die nu lopen.",
+    "ownRole": "Uw eigen rol wordt door een andere beheerder gewijzigd.",
+    "passwordTitle": "Wachtwoord",
+    "passwordHint": "Een nieuw wachtwoord meldt de persoon overal af.",
+    "ownPassword": "Uw eigen wachtwoord wijzigt u verderop.",
+    "removeTitle": "Uit de organisatie verwijderen",
+    "removeHint": "De persoon verliest meteen de toegang tot deze organisatie.",
+    "openOrgChart": "Bekijken in het organigram",
+    "current": "Huidig",
+    "accessDesc": "Wat deze persoon in deze organisatie mag.",
+    "profileDesc": "Wat agents over deze persoon weten, zodat ze de juiste aanspreken."
   },
   "runtimes": {
     "title": "Engines",
@@ -1365,8 +1481,8 @@
     }
   },
   "secrets": {
-    "title": "Geheimen",
-    "subtitle": "AES-GCM-versleuteld in Postgres",
+    "title": "Inloggegevens",
+    "subtitle": "Wachtwoorden en sleutels waarmee uw agents inloggen — versleuteld opgeslagen",
     "noAccess": "Uw rol ({{role}}) heeft geen toegang tot de geheimenkluis.",
     "desc": "Geheimen beginnen als gewone variabelen (servernamen, URL's) en blijven leesbaar. Markeer tokens en wachtwoorden als gevoelig — dan is de waarde alleen-schrijven en via de API nooit meer leesbaar; alleen de eerste tekens dienen als herkenningshint.",
     "key": "Sleutel",
@@ -1739,7 +1855,7 @@
     "importSkipped": "weggelaten: {{what}}"
   },
   "targets": {
-    "title": "Doelsystemen",
+    "title": "Gekoppelde systemen",
     "subtitle": "Waar uw agenten in werken — uit de winkel, zelf aangesloten, of met covey meegeleverd",
     "desc": "Doelsystemen zijn plug-ins. De meeste haalt u uit de winkel: een catalogus waaruit u installeert, zonder deploy en zonder een nieuwe covey-release. Alleen wat echt code nodig heeft, zit meegecompileerd: protocollen voorbij REST, OAuth-stromen, werk binnen de sandbox. Een eigen REST-systeem sluit u aan als JSON-manifest.",
     "noAccess": "Uw rol ({{role}}) mag doelsystemen inzien maar niet beheren.",
@@ -1839,11 +1955,32 @@
     },
     "tabAvailable": "Beschikbaar",
     "toAvailable": "Naar de beschikbare",
-    "kindWasm": "Code (wasm)"
+    "kindWasm": "Code (wasm)",
+    "githubApp": {
+      "title": "GitHub App",
+      "desc": "Koppel een GitHub App in plaats van een token op te slaan: covey maakt de toegangstokens zelf aan, niets verloopt en niemand heeft een botaccount nodig.",
+      "connectShared": "Verbinden met GitHub",
+      "connectSharedHint": "Installeert de App van covey op de repositories die je kiest; je agents verschijnen als {{bot}}.",
+      "createOwn": "Eigen GitHub App maken",
+      "createOwnHint": "Een App van je organisatie met een eigen naam (bijv. acme-agents[bot]). GitHub geeft de sleutel rechtstreeks aan covey; niemand kopieert hem.",
+      "githubOrg": "GitHub-organisatie (leeg = persoonlijk account)",
+      "appName": "Naam van de App",
+      "create": "Aanmaken op GitHub",
+      "connected": "Verbonden als {{bot}} · {{account}}",
+      "notInstalled": "App {{app}} is aangemaakt maar nog niet geïnstalleerd.",
+      "install": "Installeren",
+      "disconnect": "Ontkoppelen",
+      "orToken": "Of sla hieronder in plaats daarvan een token op:",
+      "noSite": "Vereist een siteadres (COVEY_SITE_URL) zodat GitHub je kan terugsturen.",
+      "outcomeConnected": "GitHub is verbonden.",
+      "outcomeRequested": "Installatie aangevraagd — een owner van de GitHub-organisatie moet die nog goedkeuren.",
+      "outcomeError": "Verbinden met GitHub is mislukt:",
+      "routingHint": "Alle agents delen de naam van de App. Spreek er één aan met het label agent:<slug> of een opmerking /covey <slug>; antwoorden gaan terug naar de agent die het issue of de pull request schreef."
+    }
   },
   "egress": {
-    "title": "Uitgaand verkeer",
-    "subtitle": "Uitgaand netwerkverkeer van sandboxen",
+    "title": "Internettoegang",
+    "subtitle": "Welke adressen op internet agents mogen bereiken",
     "overview": "Overzicht",
     "templates": "Sjablonen",
     "allowed24h": "toegestaan, laatste 24 u",
@@ -1927,8 +2064,8 @@
     }
   },
   "requests": {
-    "title": "Verzoeken",
-    "subtitle": "HTTP-verkeer aan de randen",
+    "title": "Verkeer",
+    "subtitle": "Wat er heen en weer ging tussen covey en de gekoppelde systemen",
     "intro": "Elk verzoek dat een doelsysteem-plug-in doet (uitgaand) en elke webhook die covey ontvangt (inkomend) — de geweigerde inbegrepen. De opname toont WAT een agent deed; dit toont wat er werkelijk over de lijn ging. Diagnosegegevens met korte bewaartijd, geen auditspoor. Inloggegevens worden onleesbaar gemaakt, bodies ingekort.",
     "disabled": "Het verzoekenlogboek staat uit",
     "disabledHint": "Zet het aan met COVEY_REQUEST_LOG=true (de standaard) en herstart het proces.",
@@ -2003,21 +2140,33 @@
   },
   "users": {
     "title": "Gebruikers",
-    "subtitle": "Mensen en rollen van deze organisatie (RBAC)",
-    "desc": "Rollen werken meteen door in actieve sessies. Een wachtwoordreset logt de gebruiker overal uit. De laatste org admin van een organisatie kan niet worden verwijderd of gedegradeerd.",
+    "desc": "Wie in deze organisatie werkt en wat elke persoon mag. Een gewijzigde rol geldt meteen.",
     "noAccess": "Uw rol ({{role}}) heeft geen toegang tot het gebruikersbeheer.",
     "email": "E-mail",
     "name": "Naam",
     "role": "Rol",
     "password": "Wachtwoord (min. 8 tekens)",
-    "create": "Aanmaken",
+    "create": "Toevoegen",
     "profileHint": "Functietitel, identiteiten op platformen en verantwoordelijkheden beheert u na het aanmaken op de profielpagina van de persoon.",
-    "passwordReset": "Wachtwoord",
+    "passwordReset": "Wachtwoord opnieuw instellen",
     "delete": "Verwijderen",
     "cantDeleteSelf": "Uw eigen account kan niet worden verwijderd",
     "self": "— U",
     "newPasswordLabel": "Nieuw wachtwoord (min. 8 tekens) — logt de gebruiker overal uit",
-    "setPassword": "Instellen"
+    "setPassword": "Instellen",
+    "add": "Persoon toevoegen",
+    "cancel": "Annuleren",
+    "count": "{{count}} personen",
+    "count_one": "Eén persoon",
+    "confirmDelete": "{{name}} echt verwijderen?",
+    "rolesHelp": "Wat mag elke rol?",
+    "roleDesc": {
+      "org_admin": "Beheert de organisatie: leden, instellingen en alle agents.",
+      "agent_owner": "Neemt agents aan, richt ze in en werkt met ze.",
+      "security": "Legt regels en internettoegang vast, kan agents stoppen en goedkeuringen geven.",
+      "auditor": "Leest het logboek en de werkverslagen mee, wijzigt niets.",
+      "controlling": "Ziet kosten en verbruik."
+    }
   },
   "account": {
     "title": "Account",
@@ -2104,7 +2253,9 @@
       "ops": "Platform",
       "opsHint": "Een runner die verdwijnt, een toegang die een doelsysteem weigert of binnenkort weigert, en andere dingen die het beheer moet weten.",
       "instanceOff": "Door de beheerder voor de hele installatie uitgeschakeld."
-    }
+    },
+    "developer": "Voor ontwikkelaars",
+    "developerDesc": "API-sleutels en de covey-skill voor Claude Code."
   },
   "profile": {
     "noProfile": "Geen profiel opgeslagen.",
@@ -2112,12 +2263,15 @@
     "phone": "Telefoon",
     "responsibilities": "Verantwoordelijkheden (zichtbaar voor agenten)",
     "responsibilitiesPlaceholder": "bijv. test bugfixes in project educa",
-    "responsibilitiesHint": "Profiel en verantwoordelijkheden gaan als teamgids mee in de prompts van agenten — zodat bijv. de GitLab-bot weet aan wie hij een issue ter test toewijst.",
+    "responsibilitiesHint": "Agents zien functie en verantwoordelijkheden en weten zo wie ze waarvoor moeten aanspreken.",
     "identityLabel": "Identiteit op {{system}}",
     "identityPlaceholder": "Gebruikersnaam / login in het systeem",
     "noTargets": "Geen doelsystemen geactiveerd — platformidentiteiten kunt u beheren zodra er een systeem actief is onder “Doelsystemen”.",
     "jobTitlePlaceholder": "bijv. QA-engineer",
-    "save": "Opslaan"
+    "save": "Opslaan",
+    "identities": "Logins in andere systemen",
+    "identitiesHint": "Zodat agents de persoon daar herkennen en werk kunnen toewijzen. Alleen invullen waar die werkt.",
+    "saved": "Opgeslagen."
   },
   "help": {
     "title": "Hulp",
@@ -2315,19 +2469,24 @@
     "failed": "De opdracht is mislukt."
   },
   "administration": {
-    "title": "Beheer",
+    "title": "Organisatie",
     "subtitle": "Deze organisatie",
-    "tabProfile": "Profiel",
-    "tabMembers": "Leden en rollen",
+    "tabProfile": "Algemeen",
+    "tabMembers": "Leden",
     "tabUsage": "Gebruik",
-    "tabAudit": "Audit",
-    "profileDesc": "De stamgegevens van deze organisatie. Beschrijving en platformrepository staan ook op het organigram — dezelfde opslag, tweede ingang.",
+    "profileDesc": "Wie uw organisatie is en hoe ze met haar agents samenwerkt.",
     "usageDesc": "Wat deze organisatie verbruikt. De quota waaraan deze cijfers ooit worden getoetst, bestaan nog niet.",
     "members": "Leden",
     "agents": "Agenten",
     "agentsActive": "daarvan bezig",
     "cost30d": "Kosten (30 dagen)",
-    "tabDiagnostics": "Diagnostiek"
+    "tabDiagnostics": "Diagnostiek",
+    "tabSignIn": "Aanmelden",
+    "groupCompany": "Bedrijf",
+    "groupWork": "Samenwerking",
+    "groupVoice": "Taal en stem",
+    "advanced": "Geavanceerd",
+    "advancedDesc": "Technische instellingen die zelden nodig zijn."
   },
   "platform": {
     "seatAddPick": "Toevoegen aan een organisatie…",
@@ -2339,7 +2498,7 @@
     "tabAccounts": "Accounts",
     "tabSettings": "Instellingen",
     "tabWaitlist": "Wachtlijst",
-    "accountsDesc": "Elke login van deze installatie. Het niveau rechts hoort bij de installatie; de rollen eronder horen elk bij één organisatie en worden daar uitgedeeld.",
+    "accountsDesc": "Elke aanmelding van deze installatie. Een klik opent een account: de organisaties met de rol daar, en of het de installatie mag beheren.",
     "noAccounts": "Nog geen accounts.",
     "you": "— u",
     "unverified": "niet geverifieerd",
@@ -2459,7 +2618,19 @@
     },
     "deleteAccount": "Account verwijderen",
     "deleteAccountConfirm_one": "{{email}} definitief verwijderen, met zijn plek? Dit kan niet ongedaan worden gemaakt.",
-    "deleteAccountConfirm_other": "{{email}} definitief verwijderen, met zijn {{count}} plekken? Dit kan niet ongedaan worden gemaakt."
+    "deleteAccountConfirm_other": "{{email}} definitief verwijderen, met zijn {{count}} plekken? Dit kan niet ongedaan worden gemaakt.",
+    "accountsSearch": "Zoek naam, e-mail of organisatie",
+    "accountsCount": "{{count}} accounts",
+    "accountsCount_one": "Eén account",
+    "detailOrgs": "Organisaties",
+    "detailInstance": "Deze installatie",
+    "levelHint": "Systeembeheerders beheren de hele installatie met alle organisaties.",
+    "seatRemoveConfirm": "Verwijderen uit {{org}}?",
+    "seatAddButton": "Aan een organisatie toevoegen",
+    "deleteHint": "Verwijdert de aanmelding met alle organisaties. Kan niet ongedaan worden gemaakt.",
+    "levelDescUser": "Werkt in de organisaties waarvan het account lid is.",
+    "levelDescAdmin": "Beheert de hele installatie met alle organisaties.",
+    "seatOrgLabel": "Organisatie"
   },
   "catalog": {
     "loading": "De catalogus laden …",
@@ -2809,7 +2980,8 @@
       "proposal": "Voorstel",
       "finding": "Bevinding",
       "issue": "Melding",
-      "tool_request": "Aanvraag"
+      "tool_request": "Aanvraag",
+      "question": "Vraag"
     },
     "suche": "Collega's zoeken",
     "nichtsGefunden": "Niets gevonden.",
@@ -2857,9 +3029,9 @@
     "sucheMarkieren": "collega kiezen",
     "ungelesen": "{{count}} ongelezen berichten",
     "ungelesen_one": "Eén ongelezen bericht",
-    "ungelesenTitel": "Ongelezen",
     "bereiche": "Onderdelen",
-    "gestopptHinweis": "{{name}} is gestopt. Zolang de noodstop actief is, neemt {{name}} geen berichten aan."
+    "gestopptHinweis": "{{name}} is gestopt. Zolang de noodstop actief is, neemt {{name}} geen berichten aan.",
+    "zuletzt": "Recent"
   },
   "mobile": {
     "verbindenTitel": "Waar is uw covey?",
@@ -3111,7 +3283,31 @@
     "statusLeer": "Geen notities met deze status.",
     "orgKoppeln": "Nog een organisatie koppelen",
     "orgNichtGekoppelt": "Nog niet in de app. Koppel haar in de browser, in die organisatie, onder profiel → mobiele app.",
-    "updatesSuchen": "Zoeken naar updates"
+    "updatesSuchen": "Zoeken naar updates",
+    "eingang": "Postvak in",
+    "eingangKollegen": "Collega's die op u wachten",
+    "eingangAblaeufe": "Goedkeuringen in workflows",
+    "eingangVorschlaege": "Verbetervoorstellen",
+    "eingangLeer": "Er wacht niets op u.",
+    "eingangLeerHinweis": "Vragen en goedkeuringen van uw collega's, workflows die uw beslissing nodig hebben en nieuwe collega's staan hier.",
+    "eingangFehler": "Postvak in kon niet worden geladen. Trek omlaag om te vernieuwen.",
+    "freigabenOffen": "{{count}} wachten op u",
+    "freigabenOffen_one": "{{count}} wacht op u",
+    "freigabeSeit": "wacht sinds {{when}}",
+    "freigabeSchritt": "Stap: {{step}}",
+    "neueKollegen": "Nieuwe collega's",
+    "bewerbungBereit": "Klaar om aan te nemen",
+    "bewerbungFehlt": "Ontbreekt: {{names}}",
+    "bewerbungNichtAktiv": "Niet ingeschakeld: {{names}}",
+    "bewerbungVon": "Opgesteld door {{name}}",
+    "bewerbungAuswaehlen": "Selecteren",
+    "bewerbungenEinstellen": "Selectie aannemen ({{count}})",
+    "bewerbungNichtAuswaehlbar": "Nog niet aan te nemen",
+    "bewerbungEingestellt": "Aangenomen",
+    "bewerbungAbgelehnt": "Afgewezen",
+    "bewerbungErgebnis": "{{ok}} aangenomen, {{failed}} niet aangenomen",
+    "eingangRueckfragen": "Vragen",
+    "darfNichtAntworten": "Uw rol kan deze vraag niet beantwoorden — de gevraagde persoon, de leidinggevende van de agent, org_admin of agent_owner wel."
   },
   "appLink": {
     "title": "Openen in de covey-app",
@@ -3145,7 +3341,7 @@
     },
     "entscheiden": {
       "titel": "Als iemand u nodig heeft",
-      "text": "Kan een collega niet verder, dan vraagt die het u. De vraag staat als kaart boven het invoerveld van het gesprek. Zodra u antwoordt of beslist, gaat het werk verder."
+      "text": "Kan een collega niet verder, dan vraagt die het u. Alles wat op u wacht, staat in Postvak in; de vraag staat ook als kaart boven het invoerveld van het gesprek. Zodra u antwoordt of beslist, gaat het werk verder."
     },
     "notizen": {
       "titel": "Notities",
@@ -3161,7 +3357,7 @@
     },
     "teamApp": {
       "titel": "Het team",
-      "text": "Tik op een collega om met die collega te praten. Bovenaan staat wie op u wacht; het getal telt antwoorden die u nog niet hebt gelezen."
+      "text": "Tik op een collega om met die collega te praten. Het getal telt antwoorden die u nog niet hebt gelezen."
     },
     "notizenApp": {
       "titel": "Notities",

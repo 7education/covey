@@ -78,6 +78,28 @@ Set per agent in the SecretStore (UI: agent page → Secrets, or via the API):
 | `gitlab_token` | the token from 2.1 | outbound auth (the `PRIVATE-TOKEN` header) |
 | `anthropic_api_key` *or* `claude_code_oauth_token` | an API key or `claude setup-token` | the runtime in the sandbox |
 
+### 2.2a Alternative: let covey create each agent's token
+
+Instead of 2.1 and 2.2 per agent, an organisation can switch on **Automatic
+access provisioning** (Administration). Store once, as organisation secrets:
+
+| Secret | Value |
+|---|---|
+| `gitlab_url` | `https://gitlab.example.com` |
+| `gitlab_provisioner_token` | a **personal** access token with scope `api` of a user who is **Owner** of the group below — it creates and revokes the agents' tokens and never reaches an agent. A group or project access token does not work: GitLab does not let those create access tokens, whatever their role (403 "User does not have permission to create group access token"). |
+| `gitlab_provisioner_group` | the group the agents work in, as path (`acme/agents`) or id |
+
+When an agent whose ACCESS.md names `gitlab` is hired, covey creates a
+**group access token** `covey-<agent-slug>` in that group and stores it as the
+agent's own `gitlab_token`: Reporter (`read_api`, `read_repository`) for an
+agent with scope `read` only, Developer (`api`) for `write` or `comment` —
+never Maintainer or Owner, and `merge` does not raise the role. It expires
+after a year at most and is renewed before then by covey's daily credential
+check. Deleting the agent revokes the token; stopping it does not. An agent
+that already has its own `gitlab_token` is left alone. If the token cannot be
+created, the agent is not hired and the reason is shown. Details:
+`spec/04-identity-secrets.md`, *Automatic access provisioning*.
+
 ### 2.3 In covey: enable the target system
 
 The target system `gitlab` has to be **enabled** for the org (UI: Target
@@ -118,9 +140,19 @@ of the two heartbeats fires **only for its own work**:
   project, per heartbeat.
 - `nur-wenn: gitlab:mr` → only when one of the open merge requests opened by the
   bot itself has **unanswered review feedback** (the last non-system comment in
-  the thread is not from the bot).
+  the thread is not from the bot), or is **in conflict** with its target branch
+  — then even before anyone has commented, since nobody else will rebase it.
 - `nur-wenn: gitlab:review` → only when an MR in which the bot is entered as a
   **reviewer** is waiting for its review.
+- `nur-wenn: gitlab:mrs:assigned` → only when an MR **assigned** to the bot (and
+  not opened by it) is waiting for it: a colleague's handoff such as "please
+  check and merge". Needs a GitLab identity per agent, like `gitlab:review`.
+- `nur-wenn: gitlab:inbox` → `gitlab:issues:assigned` and `gitlab:mrs:assigned`
+  together: everything handed to the bot, for a single inbox heartbeat.
+
+A gated heartbeat that keeps seeing the same backlog is woken once more after a
+day of standstill, with a note to move the work or hand it over
+(`spec/03-lifecycle-scheduling.md`, "Standstill wake").
 
 Without a sub-scope (`nur-wenn: gitlab`) a heartbeat checks **both together** —
 but then two such heartbeats would each fire for the other's work as well (the

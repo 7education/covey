@@ -64,12 +64,12 @@
     "templates": "Templates",
     "org": "Org Chart",
     "costs": "Costs",
-    "setup": "Setup",
-    "control": "Oversight",
-    "guardrails": "Guard Rails",
-    "secrets": "Secrets",
-    "targets": "Target Systems",
-    "egress": "Egress",
+    "setup": "Tools",
+    "control": "Security",
+    "guardrails": "Rules",
+    "secrets": "Credentials",
+    "targets": "Connected systems",
+    "egress": "Internet access",
     "platform": "Platform",
     "users": "Users",
     "organizations": "Organizations",
@@ -77,20 +77,21 @@
     "logout": "Sign out",
     "userMenu": "User menu",
     "profile": "Profile & Settings",
-    "audit": "Audit",
-    "requests": "Requests",
+    "audit": "Activity log",
+    "requests": "Traffic",
     "skills": "Skills",
     "voices": "Voices",
     "setupPage": "Setup",
     "inbox": "Inbox",
-    "administrationSection": "Administration",
-    "administration": "Organization",
+    "administrationSection": "Organization",
+    "administration": "Settings",
     "approvals": "Approvals",
     "infrastructure": "Infrastructure",
     "apps": "covey app",
     "helpShort": "Help",
     "menu": "Menu",
-    "workflows": "Workflows"
+    "workflows": "Workflows",
+    "members": "Members"
   },
   "costs": {
     "title": "Cost & Tokens",
@@ -237,7 +238,7 @@
     }
   },
   "audit": {
-    "title": "Audit",
+    "title": "Activity log",
     "count": "{{count}} entries",
     "lead": "What humans did to the platform — the counterpart to the recording, which shows the agents. It holds who touched what and when; payloads are deliberately absent, since secret values would end up in them.",
     "searchPlaceholder": "Search (path, person, method)",
@@ -382,6 +383,10 @@
     "slug": "Slug",
     "budget": "Budget",
     "guided": {
+      "configRole": "Role",
+      "configResponsibilities": "Responsibilities",
+      "configOrganisation": "Organisation",
+      "configSupervisor": "Supervisor: {{name}}. Escalate to them.",
       "step": {
         "who": "Who",
         "job": "Job",
@@ -427,7 +432,13 @@
     "colSlug": "Slug",
     "colEngine": "Engine",
     "colBudget": "Budget",
-    "colState": "State"
+    "colState": "State",
+    "selectApplications": "Select",
+    "hireSelected": "Hire selected ({{count}})",
+    "hireSelectedResult": "{{ok}} hired, {{failed}} not hired",
+    "selectApplication": "Select {{name}}",
+    "selectCancel": "Cancel",
+    "notReady": "not ready: {{why}}"
   },
   "agent": {
     "notFound": "Agent not found.",
@@ -509,7 +520,11 @@
       "runs": "LLM runs",
       "budget": "Budget",
       "noCap": "no cap",
-      "cached": "{{n}} of it from the cache"
+      "cached": "{{n}} of it from the cache",
+      "budgetSpent": "{{spent}} of {{cap}}",
+      "budgetSpentMonth": "{{spent}} of {{cap}} this month",
+      "perMonth": "per month",
+      "resumesOn": "resumes on {{date}}"
     },
     "backlog": {
       "newTask": "New task",
@@ -525,6 +540,11 @@
       "editColumns": "Edit columns",
       "doneEditing": "Done",
       "noStageColumn": "No stage",
+      "stageNames": {
+        "backlog": "Backlog",
+        "inProgress": "In progress",
+        "done": "Done"
+      },
       "empty": "Backlog is empty.",
       "archived": "archived",
       "waitingOn": "waiting on {{key}}",
@@ -548,6 +568,8 @@
       "originAgent": "created by {{slug}}",
       "originHeartbeat": "heartbeat",
       "parentTask": "parent task",
+      "redactedTitle": "Task from a conversation",
+      "redactedHint": "This task came from a conversation you are not in. Its text and result stay with the conversation's members.",
       "cost": "Cost",
       "costHint": "What this task's run has cost so far — from {{n}} entries",
       "costEntries": "from {{n}} entries",
@@ -577,8 +599,8 @@
       "emptyAll": "No recording yet."
     },
     "heartbeat": {
-      "desc": "Recurring tasks from HEARTBEAT.md (Config tab). The control plane automatically creates overdue runs as backlog tasks — the timeline shows the next 24 hours. Times are in server time.",
-      "noHeartbeats": "No heartbeats defined. In the Config tab, add a HEARTBEAT.md file e.g. - every: 30m title: Check inbox task: … .",
+      "desc": "Recurring tasks from HEARTBEAT.md (Behaviour tab). The control plane automatically creates overdue runs as backlog tasks — the timeline shows the next 24 hours. Times are in server time.",
+      "noHeartbeats": "No heartbeats defined. In the Behaviour tab, add a HEARTBEAT.md file e.g. - every: 30m title: Check inbox task: … .",
       "taskOpen": "Task open",
       "taskOpenHint": "The previous run's task is not yet complete — no new run will be created until then.",
       "lastRun": "last run {{delta}} ago",
@@ -594,6 +616,10 @@
       "schedule_daily": "daily at {{time}}",
       "onlyIf": "only if {{system}} reports work",
       "onlyIfHint": "Before each run the control plane asks the target system {{system}} whether there is work (e.g. unread mail) — otherwise the run is skipped without waking the agent.",
+      "window": "only {{window}}",
+      "windowHint": "Fires only between {{window}} ({{zone}}). Outside it the heartbeat is not due; the first tick inside the window fires it.",
+      "serverZone": "server time",
+      "outsideWindow": "Outside the time window {{window}} — the first tick inside the window fires the run.",
       "system": "Platform",
       "systemHint": "Platform-wide default heartbeat (not from HEARTBEAT.md) — override per agent with a same-titled HEARTBEAT.md entry.",
       "pausedWhileStopped": "paused — the agent is stopped, the scheduler does not fire",
@@ -617,14 +643,11 @@
       "templateName": "Template name",
       "templateDesc": "Description (optional)",
       "saveBtn": "Save",
-      "exportBundle": "Export as bundle",
-      "importBundle": "Import bundle (config only)",
-      "importConfirm": "Overwrite this agent's config from the bundle? Only the config files are applied (as a new version) — profile data, secrets and guard-rails stay unchanged.",
+      "exportBundle": "Export",
+      "importBundle": "Import",
+      "importConfirm": "Replace this agent's configuration with the one from the file? It is saved as a new version; profile, credentials and rules stay unchanged.",
       "importInvalidJson": "Invalid JSON — not a valid bundle.",
-      "newVersion": "Save new version",
       "cancel": "Cancel",
-      "versionInfo": "Config-as-code: every change creates a new version{{version}}.",
-      "currentVersion": " — current v{{v}}",
       "assist": {
         "title": "AI assistant",
         "hint": "Describe what the agent should do or what feels off about its behaviour. The assistant proposes config changes as a draft — they only take effect once you save a new version.",
@@ -634,6 +657,55 @@
         "apply": "Apply to {{file}}",
         "applied": "applied",
         "reset": "New conversation"
+      },
+      "intro": "What the agent reads before every piece of work. Each change is saved as a new version.",
+      "versionNow": "Currently version {{v}}.",
+      "doc": {
+        "soul": {
+          "title": "Role and assignment",
+          "desc": "Who the agent is, what it does and how it sounds.",
+          "placeholder": "Who are you, what is your assignment, how do you speak, where are your limits?"
+        },
+        "playbooks": {
+          "title": "Way of working",
+          "desc": "How it handles typical tasks, step by step.",
+          "placeholder": "## Handling a request\n1. …"
+        },
+        "capabilities": {
+          "title": "Responsibilities",
+          "desc": "What it is responsible for – and explicitly not.",
+          "placeholder": "- Responsible for …\n- Not responsible for …"
+        },
+        "org": {
+          "title": "Contacts",
+          "desc": "Whom it turns to when something is unclear.",
+          "placeholder": "Questions about invoices: accounting …"
+        },
+        "heartbeat": {
+          "title": "Recurring tasks",
+          "desc": "Use one line per task. Use every: for an interval or daily: for a fixed time.",
+          "placeholder": "- every: 30m title: Check the inbox task: Review new messages."
+        }
+      },
+      "edit": "Edit",
+      "add": "Add",
+      "done": "Done",
+      "changed": "changed",
+      "more": "More files",
+      "moreDesc": "As text, usually maintained on their own page: {{files}}",
+      "openThere": "Open there",
+      "unsavedTitle": "Unsaved changes",
+      "discard": "Discard",
+      "saveVersion": "Save as version {{v}}",
+      "share": "Template and sharing",
+      "shareDesc": "Save the configuration as a template for new agents, or pass it on as a file.",
+      "importOverwrite": "Overwrite",
+      "where": {
+        "access": "Access to connected systems, maintained under “Tools & Skills”. A change here takes effect there and needs the security role.",
+        "egress": "Internet access, maintained under “Internet access”. A change here takes effect there and needs the security role.",
+        "kpis": "Indicators for the work record. The agent itself never sees them.",
+        "tone": "Tone and style its texts are measured against.",
+        "other": "Another file of the configuration."
       }
     },
     "memory": {
@@ -771,7 +843,9 @@
       "savedOk": "{{key}} saved.",
       "agentOwn": "agent-specific",
       "noOwn": "No agent-specific secrets yet.",
-      "delete": "Delete"
+      "delete": "Delete",
+      "provisioned": "created by covey",
+      "provisionedHint": "covey created this token when the agent was hired and revokes it when the agent is deleted."
     },
     "settings": {
       "profile": "Profile",
@@ -803,7 +877,10 @@
       "recordingHint": "How deeply this agent is recorded. Can only deepen the org floor, never fall below it. Screenshots only at \"full\".",
       "budget": "Budget (USD)",
       "budgetPlaceholder": "0 = no cap",
-      "budgetHint": "Kill switch on exceeded budget — the task goes back to the backlog.",
+      "budgetHint": "When the budget is used up the agent pauses and the task goes back to the backlog. With a monthly budget it resumes on the first of the next month.",
+      "budgetPeriod": "Budget period",
+      "budgetLifetime": "in total",
+      "budgetMonth": "per month",
       "warmSandbox": "Warm sandbox",
       "warmOn": "on — sandbox stays live between runs",
       "warmOff": "off — sandbox is ephemeral",
@@ -858,7 +935,12 @@
         "oversightHint": "How deeply it is recorded, what it may spend, and what to export when in doubt."
       },
       "recordingRetention": "Keep the transcript (days)",
-      "recordingRetentionHint": "Empty = as the organisation. A number only extends it; shorter than the organisation is not possible. 0 = forever."
+      "recordingRetentionHint": "Empty = as the organisation. A number only extends it; shorter than the organisation is not possible. 0 = forever.",
+      "subSchedule": "Schedule",
+      "subTrigger": "Triggers",
+      "subBehaviour": "Behaviour",
+      "subEgress": "Internet access",
+      "subSecrets": "Credentials"
     },
     "skills": {
       "desc": "The capabilities this agent has — its own plus those linked from the library. Exactly this list is written into its home before every run; of each entry, only the description stays in context permanently.",
@@ -899,6 +981,8 @@
       "undone": "undone"
     },
     "lint": {
+      "ignoredHeartbeatSchedule": "This line looks like a schedule, but Covey did not register a recurring task from it.",
+      "ignoredHeartbeatScheduleHint": "Check the schedule and title keys and put them on the same line, for example: - daily: 07:00 title: Daily review.",
       "title": "Configuration: {{count}} finding(s)"
     },
     "performance": {
@@ -1007,7 +1091,8 @@
       "proposal": "Proposal",
       "finding": "Finding",
       "issue": "Issue",
-      "tool_request": "Tool request"
+      "tool_request": "Tool request",
+      "question": "Question"
     },
     "status": {
       "pending": "Open",
@@ -1016,7 +1101,9 @@
       "expired": "Expired",
       "accepted": "Accepted",
       "rejected": "Rejected"
-    }
+    },
+    "agentAsks": "The agent waits for your answer.",
+    "answerInThread": "Answer in the conversation"
   },
   "improvements": {
     "by": "by {{name}} ·",
@@ -1035,14 +1122,19 @@
     "appliedAs": "Applied as version {{v}}"
   },
   "guardrails": {
-    "title": "Guard Rails",
-    "subtitle": "centrally enforced, fail-closed",
+    "title": "Rules",
+    "subtitle": "Limits that apply to every agent — and that they cannot get around",
     "desc": "Rules apply outside the runtime — at the broker and in the tool layer. A narrower scope can tighten rules; a global deny rule can never be loosened. Paused rules are preserved but don't apply.",
     "noneByDefault": "No rules defined — default is still fail-closed at the broker.",
     "paused": "paused",
     "ruleType": "Rule type",
     "pattern": "Pattern",
     "cap": "Cap (USD)",
+    "period": "Period",
+    "periods": {
+      "lifetime": "in total",
+      "month": "per month"
+    },
     "scope": "Applies to",
     "allAgents": "all agents (global)",
     "onlyAgent": "only {{name}}",
@@ -1241,6 +1333,16 @@
       "org": "Any colleague of the organisation",
       "department": "Only colleagues of one's own department",
       "adminOnly": "Only an org admin changes this."
+    },
+    "accessProvisioning": {
+      "title": "Automatic access provisioning",
+      "hint": "On: when an agent is hired, covey creates its own token in every system of its ACCESS.md that supports it (GitLab: a group access token, Reporter for read-only scopes, Developer for write or comment — never more), stores it as the agent's own secret and renews it before it expires. Deleting the agent revokes the token; stopping it does not. An agent that already has its own token is left alone. Needs organisation secrets per system, listed below.",
+      "off": "Off — tokens are created by hand",
+      "on": "On — covey creates and revokes agent tokens",
+      "noSystems": "No enabled target system supports automatic provisioning.",
+      "needs": "needs",
+      "ready": "ready",
+      "missing": "missing: {{keys}}"
     }
   },
   "orgs": {
@@ -1284,10 +1386,24 @@
     "noDirect": "none",
     "supervisedAgents": "supervised agents",
     "noAgents": "none",
-    "readOnlyHint": "Other people's profiles are managed by an admin under \"Users\".",
+    "readOnlyHint": "Other people's profiles are maintained by an admin under “Members”.",
     "photoChange": "Change photo",
     "photoRemove": "Remove photo",
-    "photoFailed": "The photo could not be saved. JPEG and PNG up to 12 MB are allowed."
+    "photoFailed": "The photo could not be saved. JPEG and PNG up to 12 MB are allowed.",
+    "access": "Role and access",
+    "roleChange": "Change",
+    "roleSave": "Save role",
+    "roleHint": "The new role applies at once, including sessions that are running right now.",
+    "ownRole": "Your own role is changed by another admin.",
+    "passwordTitle": "Password",
+    "passwordHint": "A new password signs the person out everywhere.",
+    "ownPassword": "Change your own password further down.",
+    "removeTitle": "Remove from the organization",
+    "removeHint": "The person loses access to this organization at once.",
+    "openOrgChart": "View in org chart",
+    "current": "Current",
+    "accessDesc": "What this person may do in this organization.",
+    "profileDesc": "What agents know about this person, so they turn to the right one."
   },
   "runtimes": {
     "title": "Engines",
@@ -1365,8 +1481,8 @@
     }
   },
   "secrets": {
-    "title": "Secrets",
-    "subtitle": "AES-GCM-encrypted in Postgres",
+    "title": "Credentials",
+    "subtitle": "Passwords and keys your agents sign in with — stored encrypted",
     "noAccess": "Your role ({{role}}) does not have access to the secret store.",
     "desc": "Secrets start out as plain variables (server names, URLs) and remain readable. Mark tokens and passwords as sensitive — then the value is write-only and never readable again via the API; only the first characters serve as a recognition hint.",
     "key": "Key",
@@ -1739,7 +1855,7 @@
     "importSkipped": "left out: {{what}}"
   },
   "targets": {
-    "title": "Target Systems",
+    "title": "Connected systems",
     "subtitle": "What your agents work in — from the store, connected yourself, or shipped with covey",
     "desc": "Target systems are plugins. Most of them you get from the store: a catalogue you install from, without a deploy and without a new covey release. Only what genuinely needs code ships compiled in — protocols beyond REST, OAuth flows, work inside the sandbox. A REST system of your own you connect as a JSON manifest.",
     "noAccess": "Your role ({{role}}) can view target systems but not manage them.",
@@ -1839,11 +1955,32 @@
     },
     "tabAvailable": "Available",
     "toAvailable": "To the available ones",
-    "kindWasm": "Code (wasm)"
+    "kindWasm": "Code (wasm)",
+    "githubApp": {
+      "title": "GitHub App",
+      "desc": "Instead of storing a token, connect a GitHub App: covey creates the access tokens itself, nothing expires, and nobody needs a bot account.",
+      "connectShared": "Connect with GitHub",
+      "connectSharedHint": "Installs covey's App on the repositories you choose; your agents appear as {{bot}}.",
+      "createOwn": "Create own GitHub App",
+      "createOwnHint": "An App of your organisation with its own name (e.g. acme-agents[bot]). GitHub hands covey its key directly — nobody copies one.",
+      "githubOrg": "GitHub organisation (empty = personal account)",
+      "appName": "Name of the App",
+      "create": "Create on GitHub",
+      "connected": "Connected as {{bot}} · {{account}}",
+      "notInstalled": "App {{app}} is created but not installed yet.",
+      "install": "Install",
+      "disconnect": "Disconnect",
+      "orToken": "Or store a token below instead:",
+      "noSite": "Needs a site address (COVEY_SITE_URL) so that GitHub can send you back.",
+      "outcomeConnected": "GitHub is connected.",
+      "outcomeRequested": "Installation requested — an owner of the GitHub organisation still has to approve it.",
+      "outcomeError": "Connecting GitHub failed:",
+      "routingHint": "All agents share the App's name. Address one with the label agent:<slug> or a comment /covey <slug>; replies go back to the agent that wrote the issue or pull request."
+    }
   },
   "egress": {
-    "title": "Egress",
-    "subtitle": "Network egress of sandboxes",
+    "title": "Internet access",
+    "subtitle": "Which addresses agents may reach on the internet",
     "overview": "Overview",
     "templates": "Templates",
     "allowed24h": "allowed, last 24 h",
@@ -1927,8 +2064,8 @@
     }
   },
   "requests": {
-    "title": "Requests",
-    "subtitle": "HTTP traffic at the edges",
+    "title": "Traffic",
+    "subtitle": "What went back and forth between covey and the connected systems",
     "intro": "Every request a target-system plugin makes (outbound) and every webhook covey receives (inbound) — including the rejected ones. The recording shows WHAT an agent did; this shows what actually went over the wire. Diagnostic data with short retention, not an audit trail. Credentials are redacted, bodies truncated.",
     "disabled": "Request log is switched off",
     "disabledHint": "Enable with COVEY_REQUEST_LOG=true (the default) and restart the process.",
@@ -2003,21 +2140,33 @@
   },
   "users": {
     "title": "Users",
-    "subtitle": "People & roles of this organization (RBAC)",
-    "desc": "Roles take effect immediately on active sessions. A password reset logs the user out everywhere. The last org admin of an organization cannot be deleted or demoted.",
+    "desc": "Who works in this organization and what each person may do. A changed role applies at once.",
     "noAccess": "Your role ({{role}}) does not have access to user management.",
     "email": "Email",
     "name": "Name",
     "role": "Role",
     "password": "Password (min. 8 characters)",
-    "create": "Create",
+    "create": "Add",
     "profileHint": "Job title, platform identities and responsibilities are managed on the person's profile page after creation.",
-    "passwordReset": "Password",
-    "delete": "Delete",
+    "passwordReset": "Reset password",
+    "delete": "Remove",
     "cantDeleteSelf": "Your own account cannot be deleted",
     "self": "— You",
     "newPasswordLabel": "New password (min. 8 characters) — logs the user out everywhere",
-    "setPassword": "Set"
+    "setPassword": "Set",
+    "add": "Add person",
+    "cancel": "Cancel",
+    "count": "{{count}} people",
+    "count_one": "One person",
+    "confirmDelete": "Really remove {{name}}?",
+    "rolesHelp": "What can each role do?",
+    "roleDesc": {
+      "org_admin": "Runs the organization: members, settings and every agent.",
+      "agent_owner": "Hires agents, sets them up and works with them.",
+      "security": "Sets rules and internet access, can stop agents and grant approvals.",
+      "auditor": "Reads the activity log and work records, changes nothing.",
+      "controlling": "Sees costs and usage."
+    }
   },
   "account": {
     "title": "Account",
@@ -2104,7 +2253,9 @@
       "ops": "Platform",
       "opsHint": "A runner that leaves, a credential a target system refuses or is about to, and other things the operation should know.",
       "instanceOff": "Switched off for this whole installation by its administrator."
-    }
+    },
+    "developer": "For developers",
+    "developerDesc": "API keys and the covey skill for Claude Code."
   },
   "profile": {
     "noProfile": "No profile stored.",
@@ -2112,12 +2263,15 @@
     "phone": "Phone",
     "responsibilities": "Responsibilities (visible to agents)",
     "responsibilitiesPlaceholder": "e.g. tests bug fixes in project educa",
-    "responsibilitiesHint": "Profile and responsibilities go as a team directory into agent prompts — so e.g. the GitLab bot knows whom to assign an issue for testing.",
+    "responsibilitiesHint": "Agents see the job title and responsibilities, so they know whom to turn to for what.",
     "identityLabel": "{{system}} identity",
     "identityPlaceholder": "Username / login in the system",
     "noTargets": "No target systems activated — platform identities can be managed once a system is active under \"Target Systems\".",
     "jobTitlePlaceholder": "e.g. QA Engineer",
-    "save": "Save"
+    "save": "Save",
+    "identities": "Logins in other systems",
+    "identitiesHint": "So agents recognise the person there and can assign them work. Fill in only where they work.",
+    "saved": "Saved."
   },
   "help": {
     "title": "Help",
@@ -2315,19 +2469,24 @@
     "failed": "The brief failed."
   },
   "administration": {
-    "title": "Administration",
+    "title": "Organization",
     "subtitle": "This organization",
-    "tabProfile": "Profile",
-    "tabMembers": "Members & roles",
+    "tabProfile": "General",
+    "tabMembers": "Members",
     "tabUsage": "Usage",
-    "tabAudit": "Audit",
-    "profileDesc": "This organization's master data. Description and platform repository also sit on the org chart — same store, second way in.",
+    "profileDesc": "Who your organization is and how it works with its agents.",
     "usageDesc": "What this organization uses. The quotas these numbers will one day be checked against do not exist yet.",
     "members": "Members",
     "agents": "Agents",
     "agentsActive": "of them busy",
     "cost30d": "Cost (30 days)",
-    "tabDiagnostics": "Diagnostics"
+    "tabDiagnostics": "Diagnostics",
+    "tabSignIn": "Sign-in",
+    "groupCompany": "Company",
+    "groupWork": "Working together",
+    "groupVoice": "Language and voice",
+    "advanced": "Advanced",
+    "advancedDesc": "Technical settings you will rarely need."
   },
   "platform": {
     "seatAddPick": "Add to an organization…",
@@ -2339,7 +2498,7 @@
     "tabAccounts": "Accounts",
     "tabSettings": "Settings",
     "tabWaitlist": "Waitlist",
-    "accountsDesc": "Every login of this installation. The level on the right belongs to the instance; the roles below it belong to one organization each and are handed out there.",
+    "accountsDesc": "Every sign-in of this installation. Click an account to open it: its organizations with the role there, and whether it may run the installation.",
     "noAccounts": "No accounts yet.",
     "you": "— you",
     "unverified": "unverified",
@@ -2459,7 +2618,19 @@
     },
     "deleteAccount": "Delete account",
     "deleteAccountConfirm_one": "Delete {{email}} for good, with its seat? This cannot be undone.",
-    "deleteAccountConfirm_other": "Delete {{email}} for good, with its {{count}} seats? This cannot be undone."
+    "deleteAccountConfirm_other": "Delete {{email}} for good, with its {{count}} seats? This cannot be undone.",
+    "accountsSearch": "Search name, email or organization",
+    "accountsCount": "{{count}} accounts",
+    "accountsCount_one": "One account",
+    "detailOrgs": "Organizations",
+    "detailInstance": "This installation",
+    "levelHint": "System admins run the whole installation with every organization.",
+    "seatRemoveConfirm": "Remove from {{org}}?",
+    "seatAddButton": "Add to an organization",
+    "deleteHint": "Deletes the sign-in along with every organization seat. Cannot be undone.",
+    "levelDescUser": "Works in the organizations the account is a member of.",
+    "levelDescAdmin": "Runs the whole installation with every organization.",
+    "seatOrgLabel": "Organization"
   },
   "catalog": {
     "loading": "Loading the catalogue …",
@@ -2809,7 +2980,8 @@
       "proposal": "Proposal",
       "finding": "Finding",
       "issue": "Issue",
-      "tool_request": "Request"
+      "tool_request": "Request",
+      "question": "Question"
     },
     "suche": "Search colleagues",
     "nichtsGefunden": "Nothing found.",
@@ -2857,9 +3029,9 @@
     "sucheMarkieren": "pick a colleague",
     "ungelesen": "{{count}} unread messages",
     "ungelesen_one": "One unread message",
-    "ungelesenTitel": "Unread",
     "bereiche": "Areas",
-    "gestopptHinweis": "{{name}} is stopped. While the kill switch is on, {{name}} takes no messages."
+    "gestopptHinweis": "{{name}} is stopped. While the kill switch is on, {{name}} takes no messages.",
+    "zuletzt": "Recent"
   },
   "mobile": {
     "verbindenTitel": "Where is your covey?",
@@ -3111,7 +3283,31 @@
     "statusLeer": "No notes with this status.",
     "orgKoppeln": "Pair another organisation",
     "orgNichtGekoppelt": "Not in the app yet. Pair it in the browser, in that organisation, under profile → mobile app.",
-    "updatesSuchen": "Check for updates"
+    "updatesSuchen": "Check for updates",
+    "eingang": "Inbox",
+    "eingangKollegen": "Colleagues waiting for you",
+    "eingangAblaeufe": "Workflow approvals",
+    "eingangVorschlaege": "Improvement suggestions",
+    "eingangLeer": "Nothing is waiting for you.",
+    "eingangLeerHinweis": "Your colleagues' questions and approvals, workflows that need your decision, and new colleagues appear here.",
+    "eingangFehler": "The inbox could not be loaded. Pull down to refresh.",
+    "freigabenOffen": "{{count}} waiting for you",
+    "freigabenOffen_one": "{{count}} waiting for you",
+    "freigabeSeit": "waiting since {{when}}",
+    "freigabeSchritt": "Step: {{step}}",
+    "neueKollegen": "New colleagues",
+    "bewerbungBereit": "Ready to hire",
+    "bewerbungFehlt": "Missing: {{names}}",
+    "bewerbungNichtAktiv": "Not switched on: {{names}}",
+    "bewerbungVon": "Drafted by {{name}}",
+    "bewerbungAuswaehlen": "Select",
+    "bewerbungenEinstellen": "Hire selected ({{count}})",
+    "bewerbungNichtAuswaehlbar": "Cannot be hired yet",
+    "bewerbungEingestellt": "Hired",
+    "bewerbungAbgelehnt": "Rejected",
+    "bewerbungErgebnis": "{{ok}} hired, {{failed}} not hired",
+    "eingangRueckfragen": "Questions",
+    "darfNichtAntworten": "Your role cannot answer this question — the person it was asked of, the agent's supervisor, org_admin or agent_owner can."
   },
   "appLink": {
     "title": "Open in the covey app",
@@ -3145,7 +3341,7 @@
     },
     "entscheiden": {
       "titel": "When someone needs you",
-      "text": "When a colleague cannot go on, they ask you. The question appears as a card above the conversation's input. As soon as you answer or decide, they carry on."
+      "text": "When a colleague cannot go on, they ask you. Everything waiting for you is collected in the Inbox; the question also appears as a card above the conversation's input. As soon as you answer or decide, they carry on."
     },
     "notizen": {
       "titel": "Notes",
@@ -3161,7 +3357,7 @@
     },
     "teamApp": {
       "titel": "The team",
-      "text": "Tap a colleague to talk to them. Whoever is waiting for you is at the top; the number counts answers you have not read yet."
+      "text": "Tap a colleague to talk to them. The number counts answers you have not read yet."
     },
     "notizenApp": {
       "titel": "Notes",
