@@ -87,6 +87,7 @@ func (k *Kubernetes) homePod(id uuid.UUID) *v1.Pod {
 	h := containerSpec("home", k.helper)
 	h.Args = []string{"idle"}
 	h.VolumeMounts = []v1.VolumeMount{{Name: "home", MountPath: "/volume"}}
+	p.Spec.TerminationGracePeriodSeconds = ptr.To(int64(10))
 	p.Spec.Containers = []v1.Container{h}
 	p.Spec.ActiveDeadlineSeconds = ptr.To(int64(1900))
 	return p
@@ -119,7 +120,7 @@ func (k *Kubernetes) sandboxPod(s StartSandbox, env []string, mount string) *v1.
 	p := k.homePod(s.AgentID)
 	p.Labels[roleKey] = "agent"
 	p.Spec.ActiveDeadlineSeconds = nil
-	p.Spec.DNSConfig = &v1.PodDNSConfig{Searches: []string{p.Name + "." + k.ns + ".svc.cluster.local"}}
+	p.Spec.DNSConfig = &v1.PodDNSConfig{Options: []v1.PodDNSConfigOption{{Name: "ndots", Value: ptr.To("1")}}, Searches: []string{p.Name + "." + k.ns + ".svc.cluster.local"}}
 	p.Spec.Volumes = append(p.Spec.Volumes, v1.Volume{Name: "stage", VolumeSource: v1.VolumeSource{EmptyDir: &v1.EmptyDirVolumeSource{}}})
 	init := p.Spec.Containers[0].DeepCopy()
 	init.Name = "prepare"
@@ -159,13 +160,9 @@ func (k *Kubernetes) Start(ctx context.Context, s StartSandbox) (string, []sandb
 	if err := k.claim(ctx, s.AgentID); err != nil {
 		return "", nil, err
 	}
-	env, mount, err := k.engine.engineLayer(ctx, s)
+	env, src, dst, err := k.engine.resolveEngine(ctx, s)
 	if err != nil {
 		return "", nil, err
-	}
-	var src, dst string
-	if len(mount) > 0 {
-		src, dst, _ = strings.Cut(strings.TrimSuffix(mount[1], ":ro"), ":")
 	}
 	p, err := k.core.Pods(k.ns).Create(ctx, k.sandboxPod(s, env, dst), meta.CreateOptions{})
 	if err != nil {
@@ -267,11 +264,13 @@ func (k *Kubernetes) AddServices(ctx context.Context, id uuid.UUID, name string,
 		p.Spec.Hostname = s.Name
 		p.Spec.Subdomain = name
 		c := containerSpec("service", image)
-		c.Env = envVars(s.Env)
+		vars := map[string]string{}
+		maps.Copy(vars, s.Env)
 		var data string
 		switch strings.Split(s.Image, ":")[0] {
 		case "postgres":
 			data = "/var/lib/postgresql/data"
+			vars["PGDATA"] = data + "/pgdata"
 		case "mariadb":
 			data = "/var/lib/mysql"
 		case "redis":
@@ -279,6 +278,7 @@ func (k *Kubernetes) AddServices(ctx context.Context, id uuid.UUID, name string,
 		default:
 			return nil, errors.New("unsupported service")
 		}
+		c.Env = envVars(vars)
 		c.VolumeMounts = []v1.VolumeMount{{Name: "data", MountPath: data}}
 		p.Spec.Volumes = []v1.Volume{{Name: "data", VolumeSource: v1.VolumeSource{EmptyDir: &v1.EmptyDirVolumeSource{SizeLimit: ptr.To(resource.MustParse("4Gi"))}}}}
 		p.Spec.Containers = []v1.Container{c}
@@ -298,7 +298,9 @@ func (k *Kubernetes) AddServices(ctx context.Context, id uuid.UUID, name string,
 func (k *Kubernetes) discard(p *v1.Pod) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	_ = k.remove(ctx, p.Name, p.UID)
+	if err := k.remove(ctx, p.Name, p.UID); err != nil {
+		k.node.Log.Error("cleanup failed", "pod", p.Name, "err", err)
+	}
 }
 func (k *Kubernetes) remove(ctx context.Context, name string, uid types.UID) error {
 	pods := k.core.Pods(k.ns)
@@ -352,7 +354,7 @@ func (k *Kubernetes) Running(ctx context.Context) ([]RunningSandbox, error) {
 		if e != nil {
 			continue
 		}
-		if p.Labels[roleKey] == "agent" && statusOf(p, "agent").State.Running != nil {
+		if p.Labels[roleKey] == "agent" && (statusOf(p, "agent").State.Running != nil || statusOf(p, "prepare").State.Terminated != nil && statusOf(p, "prepare").State.Terminated.ExitCode == 0 && p.Status.Phase != v1.PodFailed) {
 			found = append(found, RunningSandbox{AgentID: id, Container: p.Name})
 		} else {
 			k.discard(p)
@@ -384,6 +386,9 @@ func (k *Kubernetes) await(ctx context.Context, p *v1.Pod, name string) (v1.Cont
 		}
 		if st.State.Running != nil {
 			return st, nil
+		}
+		if name == "agent" && statusOf(current, "prepare").State.Terminated != nil && statusOf(current, "prepare").State.Terminated.ExitCode != 0 {
+			return st, errors.New("initialization failed")
 		}
 		if w := st.State.Waiting; w != nil && (w.Reason == "ImagePullBackOff" || w.Reason == "InvalidImageName" || w.Reason == "CreateContainerConfigError") {
 			return st, errors.New(w.Reason)

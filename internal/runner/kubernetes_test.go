@@ -127,3 +127,26 @@ func TestHomeChannelSync(t *testing.T) {
 		break
 	}
 }
+
+func TestKubeAdoptAndStop(t *testing.T) {
+	k, c := kubeFixture()
+	ctx := t.Context()
+	id := uuid.New()
+	p := k.sandboxPod(StartSandbox{AgentID: id, Image: "base"}, nil, "")
+	p.UID = "old"
+	p.Status.ContainerStatuses = []v1.ContainerStatus{{Name: "agent", State: v1.ContainerState{Running: &v1.ContainerStateRunning{}}}}
+	pods := c.CoreV1().Pods(k.ns)
+	if _, err := pods.Create(ctx, p, meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	found, err := k.Running(ctx)
+	if err != nil || len(found) != 1 || found[0].AgentID != id {
+		t.Fatal(found, err)
+	}
+	if err = k.Stop(ctx, p.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err = k.Stop(ctx, p.Name); err != nil {
+		t.Fatal("idempotent stop", err)
+	}
+}

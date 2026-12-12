@@ -102,6 +102,7 @@ func HomeHelper(ctx context.Context, mode string) error {
 	case "gate":
 		for i := 0; i < 1800; i++ {
 			if _, e := os.Stat("/stage/ready"); e == nil {
+				time.Sleep(time.Second) // let the exec stream flush before PID 1 exits
 				return nil
 			}
 			select {
@@ -203,8 +204,13 @@ func (k *Kubernetes) remoteHome(ctx context.Context, n *Node, t Transport, id st
 	name := agentName(q.Agent)
 	pod, e := k.core.Pods(k.ns).Get(ctx, name, meta.GetOptions{})
 	if apierrors.IsNotFound(e) {
-		if _, e = k.core.PersistentVolumeClaims(k.ns).Get(ctx, name, meta.GetOptions{}); e != nil {
+		claim, err := k.core.PersistentVolumeClaims(k.ns).Get(ctx, name, meta.GetOptions{})
+		if err != nil {
+			e = err
 			return fmt.Errorf("home unavailable: %w", e)
+		}
+		if claim.Labels[runnerKey] != k.runner || claim.Labels[agentKey] != q.Agent.String() {
+			return errors.New("foreign volume")
 		}
 		pod = k.homePod(q.Agent)
 		pod, e = k.core.Pods(k.ns).Create(ctx, pod, meta.CreateOptions{})

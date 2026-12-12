@@ -34,6 +34,7 @@ jobs:
           tags: ghcr.io/7education/${{ matrix.name }}:dev-${{ github.sha }}
       - run: echo '${{ matrix.name }}@${{ steps.image.outputs.digest }}' >> "$GITHUB_STEP_SUMMARY"
   profiles:
+    if: github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: ubuntu-latest
     strategy:

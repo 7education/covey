@@ -146,12 +146,13 @@ func NewNode(runnerID, orgID uuid.UUID, provider Provider, log *slog.Logger) *No
 	return &Node{
 		RunnerID: runnerID,
 		OrgID:    orgID,
-		Docker:   docker, provider: provider,
-		Log:     shippingLogger(log, ring),
-		logs:    ring,
-		running: map[uuid.UUID]*sandboxProc{},
-		turn:    map[uuid.UUID]chan struct{}{},
-		streams: map[string]*stream{},
+		Docker:   docker,
+		provider: provider,
+		Log:      shippingLogger(log, ring),
+		logs:     ring,
+		running:  map[uuid.UUID]*sandboxProc{},
+		turn:     map[uuid.UUID]chan struct{}{},
+		streams:  map[string]*stream{},
 	}
 }
 
@@ -394,6 +395,10 @@ func (n *Node) handle(ctx context.Context, t Transport, msg Message) {
 // plane that only saw it drop could not tell a successful update from a host
 // that fell over.
 func (n *Node) update(ctx context.Context, t Transport, id string, req Update) {
+	if _, ok := n.provider.(*Kubernetes); ok {
+		n.reply(ctx, t, id, TypeUpdateResult, UpdateResult{Err: "update the runner image via GitOps"})
+		return
+	}
 	res := n.updateSelf(ctx, req)
 	n.reply(ctx, t, id, TypeUpdateResult, res)
 	if !res.Restarting {
