@@ -3,7 +3,11 @@ on:
   pull_request:
     paths:
       - internal/runner/**
+      - internal/egress/**
       - internal/db/**
+      - Dockerfile.runner.kubernetes
+      - go.mod
+      - go.sum
       - cmd/covey-runner/**
       - .github/workflows/kubernetes-tests.yml
 permissions:
@@ -29,6 +33,9 @@ jobs:
       - run: mkdir -p web/dist && touch web/dist/.placeholder
       - run: go vet ./internal/runner ./cmd/covey-runner ./internal/db
       - run: go test ./internal/runner ./cmd/covey-runner ./internal/db
+      - run: go vet -tags kubernetes ./internal/runner ./cmd/covey-runner ./internal/egress
+      - run: go test -tags kubernetes ./internal/runner ./cmd/covey-runner ./internal/egress
+      - run: CGO_ENABLED=0 go build -tags kubernetes -trimpath -o "$RUNNER_TEMP/runner" ./cmd/covey-runner
       - name: Check database migration and application roles
         env:
           PG: ${{ job.services.postgres.id }}
