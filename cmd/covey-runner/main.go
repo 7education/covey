@@ -15,7 +15,6 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -39,6 +38,10 @@ import (
 // able to put its result somewhere.
 const defaultConfigPath = "/etc/covey-runner/config.toml"
 
+// Only the optional runner build registers the Kubernetes provider and helper commands.
+var enableKubernetes func(context.Context, *runner.Node, config, *slog.Logger) (func(), error)
+var helper func(context.Context, string) error
+
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(log)
@@ -53,8 +56,6 @@ func main() {
 
 	var err error
 	switch os.Args[1] {
-	case "home", "gate", "engine", "idle":
-		err = runner.HomeHelper(ctx, os.Args[1])
 	case "register":
 		err = runRegister(ctx, os.Args[2:], log)
 	case "run":
@@ -69,8 +70,11 @@ func main() {
 		fmt.Println("AGPL-3.0 · source: " + buildinfo.SourceURL)
 		return
 	default:
-		usage()
-		os.Exit(2)
+		if helper == nil {
+			usage()
+			os.Exit(2)
+		}
+		err = helper(ctx, os.Args[1])
 	}
 	if err != nil && !errors.Is(err, context.Canceled) {
 		log.Error(os.Args[1], "err", err)
@@ -210,6 +214,16 @@ func verifyConnection(ctx context.Context, cfg config) error {
 }
 
 func runRun(ctx context.Context, args []string, log *slog.Logger) error {
+	provider := os.Getenv("COVEY_RUNNER_PROVIDER")
+	switch provider {
+	case "", "docker":
+	case "kubernetes":
+		if enableKubernetes == nil {
+			return errors.New("Kubernetes requires covey-runner built with -tags kubernetes")
+		}
+	default:
+		return fmt.Errorf("unknown runner provider %q", provider)
+	}
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	configPath := fs.String("config", defaultConfigPath, "the configuration written by register")
 	if err := fs.Parse(args); err != nil {
@@ -232,6 +246,13 @@ func runRun(ctx context.Context, args []string, log *slog.Logger) error {
 	if err := runner.CheckMemoryLimit(memory); err != nil {
 		return err
 	}
+	// The CPU limits likewise (#814): a ceiling in cores and a weight against
+	// the host's other work, both read here and nowhere else.
+	cpus := strings.TrimSpace(os.Getenv("COVEY_SANDBOX_CPUS"))
+	cpuShares := strings.TrimSpace(os.Getenv("COVEY_SANDBOX_CPU_SHARES"))
+	if err := runner.CheckCPULimits(cpus, cpuShares, runtime.NumCPU()); err != nil {
+		return err
+	}
 
 	me, err := whoami(ctx, cfg.URL, cfg.Token)
 	if err != nil {
@@ -239,10 +260,12 @@ func runRun(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 
 	docker := &runner.Docker{
-		RunnerID: me.RunnerID,
-		Image:    firstOr(cfg.Images, "covey-sandbox:latest"),
-		DataDir:  cfg.WorkDir,
-		Memory:   memory,
+		RunnerID:  me.RunnerID,
+		Image:     firstOr(cfg.Images, "covey-sandbox:latest"),
+		DataDir:   cfg.WorkDir,
+		Memory:    memory,
+		CPUs:      cpus,
+		CPUShares: cpuShares,
 		// The runner reads its catalogue from its own environment, not from a
 		// registration message: what a host installs is the host operator's
 		// decision, and the control plane does not push binaries at runners it
@@ -263,29 +286,15 @@ func runRun(ctx context.Context, args []string, log *slog.Logger) error {
 		defer closeEgress()
 	}
 	node := runner.NewNode(me.RunnerID, me.OrgID, docker, log)
-	switch os.Getenv("COVEY_RUNNER_PROVIDER") {
-	case "", "docker":
-	case "kubernetes":
-		if cfg.Egress.Disabled || cfg.Egress.mode() != "proxy" || cfg.Egress.ListenAddr != ":8495" || len(cfg.Images) == 0 {
-			return fmt.Errorf("Kubernetes requires enforced proxy :8495 and an image allowlist")
-		}
-		if err := runner.NewKubernetesNode(node, os.Getenv("COVEY_HELPER_IMAGE")); err != nil {
+	node.Images = cfg.Images
+	if provider == "kubernetes" {
+		closeMetrics, err := enableKubernetes(ctx, node, cfg, log)
+		if err != nil {
 			return err
 		}
-		mux := http.NewServeMux()
-		mux.HandleFunc("GET /metrics", node.KubeMetrics)
-		srv := &http.Server{Addr: ":9090", Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-		defer srv.Close()
-		go func() {
-			if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				log.Error("metrics", "err", err)
-			}
-		}()
-	default:
-		return fmt.Errorf("unknown runner provider")
+		defer closeMetrics()
 	}
 	node.Tags = cfg.Tags
-	node.Images = cfg.Images
 	node.MaxSandboxes = cfg.MaxSandboxes
 	// The blocks come through the control plane: a runner never gets the
 	// store's credentials (spec/16, "Trust boundary").

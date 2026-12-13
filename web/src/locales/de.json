@@ -199,7 +199,8 @@
     "security": "Security",
     "auditor": "Auditor",
     "controlling": "Controlling",
-    "platform_admin": "Plattform-Admin"
+    "platform_admin": "Plattform-Admin",
+    "member": "Mitglied"
   },
   "onboarding": {
     "title": "Erste Schritte",
@@ -438,6 +439,8 @@
     "hireSelectedResult": "{{ok}} eingestellt, {{failed}} nicht eingestellt",
     "selectApplication": "{{name}} auswählen",
     "selectCancel": "Abbrechen",
+    "selectAllApplications": "Alle auswählen",
+    "deselectAllApplications": "Auswahl aufheben",
     "notReady": "nicht bereit: {{why}}"
   },
   "agent": {
@@ -940,7 +943,8 @@
       "subTrigger": "Auslöser",
       "subBehaviour": "Verhalten",
       "subEgress": "Internetzugriff",
-      "subSecrets": "Zugangsdaten"
+      "subSecrets": "Zugangsdaten",
+      "subAccess": "Zugriff"
     },
     "skills": {
       "desc": "Was dieser Agent an Fähigkeiten hat — eigene plus die ihm aus der Bibliothek verlinkten. Genau diese Liste landet vor jedem Lauf in seinem Home; von jedem Eintrag steht dauerhaft nur die Beschreibung im Kontext.",
@@ -1990,6 +1994,8 @@
     "monitoringDesc": "Jede Egress-Entscheidung über alle Agenten. Häufungen von „blockiert“ deuten auf fehlende Allowlist-Einträge — oder auf einen Agenten, der wohin will, wo er nicht hingehört.",
     "enforced": "Enforcement aktiv (docker) — der Proxy erzwingt die Allowlists aller Agenten fail-closed.",
     "notEnforced": "Enforcement nicht aktiv — Einträge werden gespeichert und greifen, sobald der Server mit COVEY_SANDBOX_PROVIDER=docker und COVEY_EGRESS_ENFORCE=true läuft.",
+    "runnerOff": "Auf dem Runner „{{name}}“ wird nichts erzwungen: Seine Sandboxen erreichen jeden Host. In seiner Konfiguration egress_enforce einschalten.",
+    "runnerSilent": "Der Runner „{{name}}“ sagt nicht, ob er erzwingt: eine ältere Version. Auf die aktuelle aktualisieren.",
     "openTitle": "Ausgehender Verkehr dieser Organisation",
     "openDesc": "Offen lässt der Proxy für alle Agenten dieser Organisation jeden Host durch. Er protokolliert weiter jede Verbindung, prüft aber keine Allowlist mehr.",
     "openIsOpen": "Offen — Agenten erreichen jeden Host.",
@@ -2589,6 +2595,11 @@
       "statusDirect": "Mitteilungen gehen direkt an Firebase, Projekt {{project}}.",
       "statusDirectRelaying": "Mitteilungen gehen direkt an Firebase, Projekt {{project}} — und diese Installation leitet für andere weiter.",
       "statusDirectMissing": "Direkt, aber kein brauchbares Dienstkonto hinterlegt — es geht nichts hinaus.",
+      "statusRelaySelf": "Das Relay {{url}} ist diese Installation selbst: Es geht nichts hinaus. Dienstkonto hochladen und „Direkt“ wählen, oder eine andere Instanz als Relay eintragen.",
+      "statusAcceptMissing": "Diese Installation leitet für andere weiter, hat aber kein Dienstkonto, um zuzustellen.",
+      "modeAuto": "Der Modus ist nicht gewählt und folgt dem, was diese Installation hat: mit Dienstkonto direkt, sonst über das Relay.",
+      "accountInUse": "Wird genutzt: Mitteilungen gehen direkt über dieses Konto.",
+      "accountUnused": "Wird nicht genutzt, solange „{{mode}}“ gewählt ist.",
       "mode": "Wie Mitteilungen verschickt werden",
       "mode_direct": "Direkt",
       "mode_directDesc": "Mit einem eigenen Dienstkonto dieser Installation im Firebase-Projekt der App.",
@@ -3936,5 +3947,80 @@
     "chooseAgent": "Agent wählen …",
     "connect": "Mein Teams verbinden",
     "note": "Der Agent braucht zusätzlich `- system: teamsuser scope: read,write` in seiner ACCESS.md. Eine Guard-Rail auf teamsuser:send_chat kann für jede Nachricht Ihre Freigabe verlangen."
+  },
+  "access": {
+    "title": "Zugriff",
+    "yours": "Dein Zugriff: {{level}}",
+    "owner": "Owner: {{name}}",
+    "noOwner": "Kein Owner: Der Agent wartet darauf, übergeben zu werden.",
+    "ownerNew": "Owner übergeben an",
+    "ownerHandOn": "Übergeben",
+    "ownerHint": "Die Person bekommt alle Rechte am Agenten und eine Benachrichtigung.",
+    "ownerHintSelf": "Die Person bekommt alle Rechte am Agenten und eine Benachrichtigung. Du behältst danach nur, was dir Freigaben geben.",
+    "openModelNote": "Diese Organisation nutzt das offene Zugriffsmodell: Alle sehen alle Agenten. Diese Einstellungen greifen, sobald ein Org-Admin auf das eingeschränkte Modell umstellt.",
+    "visibility": "Sichtbar für",
+    "visibilityLevel": "Stufe für diesen Kreis",
+    "vis": {
+      "private": "Nur Owner und Freigaben",
+      "department": "Die eigene Abteilung",
+      "org": "Die ganze Organisation"
+    },
+    "visHint": {
+      "private": "Niemand außer Owner, Vorgesetzten und den Freigaben unten. Die Organisation behält die Metadaten: Name, Status, Kosten.",
+      "department": "Mitglieder und Leitung der Abteilung des Agenten, auf der gewählten Stufe.",
+      "org": "Alle in der Organisation, auf der gewählten Stufe."
+    },
+    "level": {
+      "none": "kein Zugriff",
+      "meta": "Metadaten",
+      "view": "ansehen",
+      "work": "beauftragen",
+      "own": "verwalten"
+    },
+    "grants": "Freigaben",
+    "noGrants": "Noch keine Freigaben.",
+    "department": "Abteilung {{name}}",
+    "remove": "Entfernen",
+    "subjectKind": "Freigeben für",
+    "person": "Person",
+    "departmentKind": "Abteilung",
+    "subject": "Wen",
+    "choose": "Auswählen …",
+    "grantLevel": "Stufe",
+    "add": "Hinzufügen",
+    "save": "Zugriff speichern",
+    "discard": "Verwerfen",
+    "metaTitle": "Du siehst nur die Metadaten dieses Agenten",
+    "metaLead": "Name, Status, Kosten und den Kill-Switch. Seine Arbeit, Gespräche und Dateien bleiben bei denen, die Zugriff haben.",
+    "breakGlassReason": "Grund für das Öffnen",
+    "breakGlass": "Zur Untersuchung öffnen",
+    "breakGlassHint": "Öffnet den Agenten für 24 Stunden lesend. Der Grund landet im Audit-Trail, der Owner wird benachrichtigt.",
+    "org": {
+      "title": "Zugriff auf Agenten",
+      "hint": "Offen: Alle sehen alle Agenten, Agent-Owner ändern alle. Eingeschränkt: Jeder Agent hat einen Owner, eine Sichtbarkeit und Freigaben; man sieht und nutzt, was einem freigegeben ist.",
+      "model": {
+        "open": "Modell: offen",
+        "scoped": "Modell: eingeschränkt"
+      },
+      "preview": "Umstellung auf eingeschränkt prüfen",
+      "backToOpen": "Zurück auf offen",
+      "noLosses": "Durch die Umstellung verliert niemand Zugriff.",
+      "losses": "Diese {{count}} Zugriffe werden enger:",
+      "switch": "Auf eingeschränkt umstellen",
+      "private": "Private Agenten",
+      "privateWho": {
+        "nobody": "Niemand",
+        "agent_owner": "Agent-Owner und Admins",
+        "member": "Jedes Mitglied"
+      },
+      "privateMax": "Pro Person",
+      "privateBudget": "Monatsbudget pro Person (USD)",
+      "privateBudgetHint": "Private Agenten: Das Budget gilt für alle privaten Agenten einer Person zusammen, pro Kalendermonat; 0 heißt ohne Grenze. Ist es aufgebraucht, pausieren sie bis zum nächsten Monat.",
+      "sharing": "Privaten Agenten für Abteilung oder alle öffnen",
+      "sharingWho": {
+        "org_admin": "Nur Org-Admins",
+        "owner": "Sein Owner"
+      }
+    }
   }
 }

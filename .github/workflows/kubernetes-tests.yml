@@ -2,8 +2,13 @@ name: Covey runner tests
 on:
   pull_request:
     paths:
+      - examples/kubernetes/**
       - internal/runner/**
+      - internal/egress/**
       - internal/db/**
+      - Dockerfile.runner.kubernetes
+      - go.mod
+      - go.sum
       - cmd/covey-runner/**
       - .github/workflows/kubernetes-tests.yml
 permissions:
@@ -23,12 +28,16 @@ jobs:
         options: --health-cmd "pg_isready -U covey" --health-interval 5s --health-timeout 3s --health-retries 20
     steps:
       - uses: actions/checkout@v4
+      - run: python3 -B examples/kubernetes/test_render.py
       - uses: actions/setup-go@v6
         with:
           go-version: '1.27'
       - run: mkdir -p web/dist && touch web/dist/.placeholder
       - run: go vet ./internal/runner ./cmd/covey-runner ./internal/db
       - run: go test ./internal/runner ./cmd/covey-runner ./internal/db
+      - run: go vet -tags kubernetes ./internal/runner ./cmd/covey-runner ./internal/egress
+      - run: go test -tags kubernetes ./internal/runner ./cmd/covey-runner ./internal/egress
+      - run: CGO_ENABLED=0 go build -tags kubernetes -trimpath -o "$RUNNER_TEMP/runner" ./cmd/covey-runner
       - name: Check database migration and application roles
         env:
           PG: ${{ job.services.postgres.id }}

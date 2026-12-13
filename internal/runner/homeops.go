@@ -25,7 +25,9 @@ func (n *Node) homeTree(op HomeOp) (*sandboxfs.FS, error) {
 func (n *Node) homeOp(ctx context.Context, t Transport, id string, op HomeOp) {
 	if h, ok := n.provider.(remoteHomes); ok {
 		if err := h.remoteHome(ctx, n, t, id, homeRequest{Agent: op.AgentID, Op: &op}); err != nil {
-			n.answer(ctx, t, id, HomeResult{}, err)
+			reply, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			n.answer(reply, t, id, HomeResult{}, err)
 		}
 		return
 	}
@@ -81,8 +83,8 @@ func (n *Node) homeOp(ctx context.Context, t Transport, id string, op HomeOp) {
 // mark here is the one that survives a control-plane restart.
 func (n *Node) touched(op HomeOp) {
 	home, _, _ := n.Docker.AgentHome(op.AgentID)
-	if homestore.SyncedHash(home) != "" {
-		homestore.MarkInUse(home)
+	if h := homestore.SyncedHash(home); h != "" {
+		homestore.MarkInUseOn(home, h)
 	}
 }
 

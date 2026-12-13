@@ -199,7 +199,8 @@
     "security": "Security",
     "auditor": "Auditor",
     "controlling": "Controlling",
-    "platform_admin": "Platform Admin"
+    "platform_admin": "Platform Admin",
+    "member": "Member"
   },
   "onboarding": {
     "title": "First steps",
@@ -438,6 +439,8 @@
     "hireSelectedResult": "{{ok}} hired, {{failed}} not hired",
     "selectApplication": "Select {{name}}",
     "selectCancel": "Cancel",
+    "selectAllApplications": "Select all",
+    "deselectAllApplications": "Deselect all",
     "notReady": "not ready: {{why}}"
   },
   "agent": {
@@ -940,7 +943,8 @@
       "subTrigger": "Triggers",
       "subBehaviour": "Behaviour",
       "subEgress": "Internet access",
-      "subSecrets": "Credentials"
+      "subSecrets": "Credentials",
+      "subAccess": "Access"
     },
     "skills": {
       "desc": "The capabilities this agent has — its own plus those linked from the library. Exactly this list is written into its home before every run; of each entry, only the description stays in context permanently.",
@@ -1990,6 +1994,8 @@
     "monitoringDesc": "Every egress decision across all agents. Clusters of \"blocked\" indicate missing allowlist entries — or an agent trying to go somewhere it doesn't belong.",
     "enforced": "Enforcement active (docker) — the proxy enforces agent allowlists fail-closed.",
     "notEnforced": "Enforcement not active — entries are saved and take effect once the server runs with COVEY_SANDBOX_PROVIDER=docker and COVEY_EGRESS_ENFORCE=true.",
+    "runnerOff": "Nothing is enforced on the runner “{{name}}”: its sandboxes reach any host. Turn on egress_enforce in its configuration.",
+    "runnerSilent": "The runner “{{name}}” does not say whether it enforces: an older build. Update it to the current version.",
     "openTitle": "Outbound traffic of this organisation",
     "openDesc": "When open, the proxy lets every host through for all agents of this organisation. It still logs every connection, but no longer checks an allowlist.",
     "openIsOpen": "Open — agents reach every host.",
@@ -2589,6 +2595,11 @@
       "statusDirect": "Notifications go directly to Firebase, project {{project}}.",
       "statusDirectRelaying": "Notifications go directly to Firebase, project {{project}} — and this installation relays for others.",
       "statusDirectMissing": "Direct, but no usable service account is configured — nothing is sent.",
+      "statusRelaySelf": "The relay {{url}} is this installation itself: nothing leaves it. Upload a service account and choose \"Directly\", or enter another instance as relay.",
+      "statusAcceptMissing": "This installation relays for others but has no service account to deliver with.",
+      "modeAuto": "No mode is chosen, so it follows what this installation has: direct with a service account, otherwise through the relay.",
+      "accountInUse": "In use: notifications go out directly with this account.",
+      "accountUnused": "Not in use while \"{{mode}}\" is chosen.",
       "mode": "How notifications are sent",
       "mode_direct": "Directly",
       "mode_directDesc": "With this installation's own service account of the app's Firebase project.",
@@ -3936,5 +3947,80 @@
     "chooseAgent": "Choose an agent …",
     "connect": "Connect my Teams",
     "note": "The agent also needs `- system: teamsuser scope: read,write` in its ACCESS.md. A guard rail on teamsuser:send_chat can require your approval for every message."
+  },
+  "access": {
+    "title": "Access",
+    "yours": "Your access: {{level}}",
+    "owner": "Owner: {{name}}",
+    "noOwner": "No owner: the agent is waiting to be handed on.",
+    "ownerNew": "Hand owner to",
+    "ownerHandOn": "Hand on",
+    "ownerHint": "They get every right on the agent and a notification.",
+    "ownerHintSelf": "They get every right on the agent and a notification. Afterwards you keep only what grants give you.",
+    "openModelNote": "This organisation uses the open access model: everyone sees every agent. These settings take effect once an org admin switches to scoped access.",
+    "visibility": "Visible to",
+    "visibilityLevel": "Level for that circle",
+    "vis": {
+      "private": "Only owner and grants",
+      "department": "Its department",
+      "org": "The whole organisation"
+    },
+    "visHint": {
+      "private": "Nobody beyond the owner, the supervisor and the grants below. The organisation keeps metadata: name, state, cost.",
+      "department": "Members and leads of the agent's department, at the level chosen.",
+      "org": "Everyone in the organisation, at the level chosen."
+    },
+    "level": {
+      "none": "none",
+      "meta": "metadata",
+      "view": "view",
+      "work": "work",
+      "own": "own"
+    },
+    "grants": "Grants",
+    "noGrants": "No grants yet.",
+    "department": "Department {{name}}",
+    "remove": "Remove",
+    "subjectKind": "Grant to",
+    "person": "Person",
+    "departmentKind": "Department",
+    "subject": "Who",
+    "choose": "Choose…",
+    "grantLevel": "Level",
+    "add": "Add",
+    "save": "Save access",
+    "discard": "Discard",
+    "metaTitle": "You see this agent's metadata only",
+    "metaLead": "Name, state, cost and the kill switch. Its work, conversations and files stay with those who have access to it.",
+    "breakGlassReason": "Reason for opening it",
+    "breakGlass": "Open for investigation",
+    "breakGlassHint": "Opens the agent read-only for 24 hours. The reason is recorded in the audit trail and the owner is notified.",
+    "org": {
+      "title": "Access to agents",
+      "hint": "Open: everyone sees every agent, and agent owners change all of them. Scoped: every agent has an owner, a visibility and grants; people see and use what they are given.",
+      "model": {
+        "open": "Model: open",
+        "scoped": "Model: scoped"
+      },
+      "preview": "Preview the switch to scoped",
+      "backToOpen": "Switch back to open",
+      "noLosses": "Nobody loses access with the switch.",
+      "losses": "These {{count}} accesses become narrower:",
+      "switch": "Switch to scoped",
+      "private": "Private agents",
+      "privateWho": {
+        "nobody": "Nobody",
+        "agent_owner": "Agent owners and admins",
+        "member": "Every member"
+      },
+      "privateMax": "Per person",
+      "privateBudget": "Monthly budget per person (USD)",
+      "privateBudgetHint": "Private agents: the budget covers all of one person's private agents together, per calendar month; 0 means no limit. When it is used up, they pause until the next month.",
+      "sharing": "Opening a private agent to a department or everyone",
+      "sharingWho": {
+        "org_admin": "Org admins only",
+        "owner": "Its owner"
+      }
+    }
   }
 }

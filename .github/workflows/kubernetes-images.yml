@@ -1,7 +1,7 @@
 name: Covey Dev Kubernetes images
 on:
   push:
-    branches: [feat/kubernetes-runner]
+    branches: [main]
     paths-ignore: ['**/*_test.go', 'docs/**', '.github/workflows/kubernetes-tests.yml', '.github/workflows/kubernetes-images.yml']
   workflow_dispatch:
 permissions:
@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: covey-runner, file: Dockerfile.runner}
+          - {name: covey-runner, file: Dockerfile.runner.kubernetes}
           - {name: covey, file: Dockerfile}
           - {name: covey-sandbox, file: Dockerfile.sandbox}
     steps:

@@ -1,3 +1,5 @@
+//go:build kubernetes
+
 package runner
 
 import (
@@ -6,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,7 +23,13 @@ import (
 func kubeFixture() (*Kubernetes, *fake.Clientset) {
 	c := fake.NewSimpleClientset()
 	n := NewNode(uuid.New(), uuid.New(), &Docker{}, nil)
-	k := &Kubernetes{dnsServer: "10.96.0.10", core: c.CoreV1(), net: c.NetworkingV1(), runner: n.RunnerID.String(), node: n, helper: "runner", ns: "covey-sandboxes"}
+	settings, err := readKubeSettings(func(key string) string {
+		return map[string]string{"COVEY_CLUSTER_DNS": "10.96.0.10", "COVEY_STORAGE_CLASS": "test-csi", "COVEY_RUNTIME_CLASS": "covey-gvisor"}[key]
+	})
+	if err != nil {
+		panic(err)
+	}
+	k := &Kubernetes{kubeSettings: settings, core: c.CoreV1(), net: c.NetworkingV1(), runner: n.RunnerID.String(), node: n, helper: "runner"}
 	return k, c
 }
 func TestIsolatedWorkplaces(t *testing.T) {
@@ -161,5 +170,67 @@ func TestKubeAdoptAndStop(t *testing.T) {
 	}
 	if err = k.Stop(ctx, p.Name); err != nil {
 		t.Fatal("idempotent stop", err)
+	}
+}
+
+func TestKubeSettings(t *testing.T) {
+	env := map[string]string{"COVEY_STORAGE_CLASS": "fast-csi", "COVEY_CLUSTER_DNS": "10.96.0.10"}
+	get := func(key string) string { return env[key] }
+	s, err := readKubeSettings(get)
+	if err != nil || s.runtimeClass != "gvisor" || s.homeSize.String() != "32Gi" {
+		t.Fatal(s, err)
+	}
+	k, c := kubeFixture()
+	k.kubeSettings = s
+	if len(k.pod(uuid.New(), "pull").Spec.ImagePullSecrets) != 0 {
+		t.Fatal("unexpected secret")
+	}
+	for key, value := range map[string]string{"COVEY_RUNTIME_CLASS": "runsc", "COVEY_HOME_SIZE": "8Gi", "COVEY_PROXY_SERVICE": "proxy.runners", "COVEY_CLUSTER_DOMAIN": "test.internal", "COVEY_SANDBOX_NAMESPACE": "agents", "COVEY_PULL_SECRET": "registry"} {
+		env[key] = value
+	}
+	k.kubeSettings, err = readKubeSettings(get)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.New()
+	p := k.sandboxPod(StartSandbox{AgentID: id, EgressToken: "test"}, nil, "")
+	if p.Namespace != "agents" || *p.Spec.RuntimeClassName != "runsc" || p.Spec.ImagePullSecrets[0].Name != "registry" || p.Spec.DNSConfig.Searches[0] != p.Name+".agents.svc.test.internal" {
+		t.Fatal("cluster overrides ignored")
+	}
+	found := false
+	for _, v := range p.Spec.Containers[1].Env {
+		if v.Name == "HTTPS_PROXY" && strings.HasSuffix(v.Value, "@proxy.runners.svc.test.internal:8495") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("proxy override ignored")
+	}
+	if err := k.claim(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := c.CoreV1().PersistentVolumeClaims("agents").Get(t.Context(), p.Name, meta.GetOptions{})
+	if err != nil || *claim.Spec.StorageClassName != "fast-csi" || claim.Spec.Resources.Requests.Storage().String() != "8Gi" {
+		t.Fatal("wrong claim", err)
+	}
+	for key, bad := range map[string]string{"COVEY_STORAGE_CLASS": "", "COVEY_CLUSTER_DNS": "localhost", "COVEY_RUNTIME_CLASS": "bad class", "COVEY_HOME_SIZE": "0", "COVEY_PROXY_SERVICE": "user@other", "COVEY_CLUSTER_DOMAIN": "bad/path", "COVEY_PULL_SECRET": "!", "COVEY_SANDBOX_NAMESPACE": "a.b"} {
+		old := env[key]
+		env[key] = bad
+		if _, err := readKubeSettings(get); err == nil {
+			t.Errorf("accepted invalid %s", key)
+		}
+		env[key] = old
+	}
+}
+
+func TestKubeDigestRequired(t *testing.T) {
+	good := "registry.example:5000/runner@sha256:" + strings.Repeat("a", 64)
+	if !pinnedImage.MatchString(good) {
+		t.Fatal("refused digest")
+	}
+	for _, bad := range []string{"runner:latest", "image@sha256:abc", good + "more", "a@" + good} {
+		if pinnedImage.MatchString(bad) {
+			t.Errorf("invalid digest accepted: %s", bad)
+		}
 	}
 }
