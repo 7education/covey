@@ -32,6 +32,7 @@ spec:
         - {name: COVEY_HELPER_IMAGE, value: *image}
         - {name: COVEY_EGRESS_ENFORCE, value: "true"}
         - {name: COVEY_EGRESS_LISTEN_ADDR, value: ":8495"}
+        - {name: COVEY_PROXY_DESTINATION_IPS, value: "${CONTROL_IP}"}
         - {name: COVEY_EGRESS_ALLOW, value: "${CONTROL_HOST}"}
         - {name: COVEY_SERVICE_POSTGRES_16, value: ${POSTGRES_IMAGE}}
         - {name: COVEY_SERVICE_MARIADB_11_4, value: ${MARIADB_IMAGE}}

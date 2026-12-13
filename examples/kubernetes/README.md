@@ -10,6 +10,9 @@ The example uses a separate DNS forwarder and standard NetworkPolicy. It does
 not require a particular cloud provider. The control plane is optional. The
 runner connects to an existing HTTPS endpoint if you skip the control stage.
 
+Use the [Kubernetes runner guide](../../docs/en/operations/kubernetes-runner.md)
+for the build, supported settings and storage migration procedure.
+
 ## Prepare
 
 Build the runner from Dockerfile.runner.kubernetes, the base sandbox from
@@ -22,6 +25,9 @@ Export the following non-secret values in your shell.
 | Variable | Required value |
 |---|---|
 | CONTROL_HOST | HTTPS hostname without scheme or path |
+| CONTROL_IP | Dedicated public IPv4 address of CONTROL_HOST, distinct from any API endpoint |
+| API_IP, API_PORT | Kubernetes API IPv4 address and TCP port as seen by your CNI |
+| DATABASE_IP, INGRESS_NAMESPACE | Only for a new control plane. PostgreSQL IPv4 address and trusted ingress controller namespace |
 | STORAGE_CLASS | A CSI class with ReadWriteOncePod and fsGroup support |
 | RUNNER_IMAGE, SANDBOX_IMAGE | The published runner and base sandbox by digest |
 | POSTGRES_IMAGE, MARIADB_IMAGE, REDIS_IMAGE | Tested non-root digests for PostgreSQL 16, MariaDB 11.4 and Redis 7 test services |
@@ -29,7 +35,8 @@ Export the following non-secret values in your shell.
 | CONTROL_IMAGE, INGRESS_CLASS | Only for a new control plane |
 
 Run from this directory. The renderer uses the Python 3 standard library.
-It validates input syntax. Verify each digest's origin separately.
+It validates input syntax. Verify each digest's origin separately. Run one
+step at a time and stop if any command fails.
 
 ## Establish isolation before deploying the runner
 
@@ -39,17 +46,15 @@ name. If your cluster already provides a class, adapt the example to match it.
 Check that the handler actually runs gVisor. Never provide a fallback handler.
 
 ```sh
-set -eo pipefail
 python3 test_render.py
 kubectl apply -f baseline.yaml
 python3 render.py admission | kubectl apply -f -
 python3 render.py network | kubectl apply -f -
 kubectl -n covey rollout status deployment/covey-dns
-export RESOLVER_IP="$(kubectl -n covey get service covey-dns -o jsonpath='{.spec.clusterIP}')"
-kubectl get validatingadmissionpolicy covey-sandbox covey-agent-links covey-storage covey-services -o yaml
+kubectl get validatingadmissionpolicy covey-sandbox covey-agent-links covey-storage covey-services covey-environment -o yaml
 ```
 
-Check policy status for CEL type errors and confirm all four bindings enforce
+Check policy status for CEL type errors and confirm all five bindings enforce
 Deny. The default deny must be effective before granting work. The DNS service
 forwards the proxy and sandbox zones to cluster DNS. Other zones are refused.
 An agent can query names in the sandbox zone. Network policies enforce which
@@ -58,10 +63,25 @@ The DNS policy assumes post-DNAT endpoint matching on port 1053. If your CNI
 filters before Service translation, allow only the resolver Service IP on
 TCP/UDP 53 as well. Test both direct and Service paths.
 
-The runner is trusted. It can create resources and exec into sandbox Pods.
-Restrict its outbound access to the Kubernetes API, DNS, control plane,
-approved engine sources and permitted proxy destinations using site policies.
-Do not add general outbound rules in covey-sandboxes.
+Both namespaces start with default deny. The runner can only reach cluster
+DNS (kube-system Pods labelled k8s-app=kube-dns), the API and the HTTPS
+control endpoint. Verify the selectors, service translation and API addresses
+for your CNI. For multiple API backends add one exact rule per endpoint.
+The optional control plane accepts traffic from the ingress namespace and
+can reach DNS and PostgreSQL. Adapt these rules for node-local DNS or
+ingress that uses host networking before deployment.
+
+Only the control address is enabled through the proxy initially. For model
+providers, Git or other destinations, review the hostname allowlist, add the
+approved public addresses to COVEY_PROXY_DESTINATION_IPS and allow the same
+addresses and ports in runner-egress. Engine downloads also require specific
+runner egress rules. Never include API addresses in the proxy list. Review
+changes to DNS records before rotating addresses. Keep service Pods offline.
+
+The runner can exec into sandbox Pods. Its Secret access is create-only.
+Admission requires immutable Opaque Secrets owned by Pods and restricts
+environment references to the Pod's own name prefix. Protect Secrets at rest
+and check garbage collection after Pod deletion.
 
 ## Optional new control plane
 
@@ -98,7 +118,8 @@ covey-runner register --no-service --url "https://$CONTROL_HOST" \
   --work-dir /work --max-sandboxes 3 --image "$SANDBOX_IMAGE"
 unset REGISTRATION_TOKEN
 kubectl -n covey create secret generic covey-runner --from-file="$config_dir/runner.toml"
-python3 render.py runner | kubectl apply -f -
+RESOLVER_IP="$(kubectl -n covey get service covey-dns -o jsonpath='{.spec.clusterIP}')" &&
+  RESOLVER_IP="$RESOLVER_IP" python3 render.py runner | kubectl apply -f -
 kubectl -n covey rollout status deployment/covey-runner
 ```
 
@@ -107,6 +128,18 @@ the same identity across upgrades. The runner serves its proxy on port 8495.
 Metrics on port 9090 are private. Add an ingress policy for your metrics
 collector if needed. To add profiles, update the control-plane overrides,
 runner image list and admission allowlist together.
+
+## Retire unused homes
+
+The quota covers ten retained 32 GiB claims, including sleeping agents.
+The runner never deletes claims. Raise both storage and claim quotas before
+onboarding more agents, or retire unused homes explicitly. List claims with
+`kubectl -n covey-sandboxes get pvc -L covey.work/agent,covey.work/runner`.
+Confirm the agent is retired, stop all writers, verify a recent snapshot by
+restoring on disposable storage and check CSI detachment. Review the PV
+reclaim policy before an administrator deletes only the retired claim.
+A retained PV may need separate cleanup. Never delete a sleeping agent's PVC
+to make room for a new one.
 
 ## Acceptance and removal
 

@@ -31,13 +31,16 @@ spec:
     message: Only ephemeral volumes and the agent's own home are allowed
   - expression: >-
       variables.containers.all(c,
-      !has(c.envFrom) && (!has(c.env) || c.env.all(e,!has(e.valueFrom))) &&
+      !has(c.envFrom) && (!has(c.env) || c.env.all(e,
+        has(e.valueFrom) && has(e.valueFrom.secretKeyRef) &&
+        e.valueFrom.secretKeyRef.name.startsWith(object.metadata.name + '-env-') &&
+        e.valueFrom.secretKeyRef.name.matches('-env-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$$'))) &&
       has(c.resources.limits) && 'cpu' in c.resources.limits && 'memory' in c.resources.limits &&
       ((c.name in ['home','prepare'] && c.image == '${RUNNER_IMAGE}') ||
        (c.name in ['agent','pull'] && c.image == '${SANDBOX_IMAGE}') ||
        (object.metadata.labels['covey.work/role'] == 'service' && c.name == 'service' &&
         c.image in ['${POSTGRES_IMAGE}','${MARIADB_IMAGE}','${REDIS_IMAGE}'])))
-    message: Require approved images, limits and literal environment values
+    message: Require approved images, limits and Pod-specific Secret references
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -70,6 +73,8 @@ spec:
     expression: "object.spec.podSelector.matchLabels['covey.work/role']"
   validations:
   - expression: >-
+      (variables.role != 'service' || ('Egress' in object.spec.policyTypes &&
+        (!has(object.spec.egress) || size(object.spec.egress) == 0))) &&
       'covey.work/runner' in object.spec.podSelector.matchLabels &&
       (!has(object.spec.ingress) || (variables.role == 'service' &&
       object.spec.ingress.all(r,has(r.from) && size(r.from)>0 &&
@@ -148,6 +153,39 @@ kind: ValidatingAdmissionPolicyBinding
 metadata: {name: covey-services}
 spec:
   policyName: covey-services
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels: {kubernetes.io/metadata.name: covey-sandboxes}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: covey-environment}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      operations: [CREATE]
+      resources: [secrets]
+  matchConditions:
+  - name: runner
+    expression: "request.userInfo.username == 'system:serviceaccount:covey:covey-runner'"
+  validations:
+  - expression: >-
+      object.type == 'Opaque' && object.immutable == true &&
+      has(object.metadata.ownerReferences) && size(object.metadata.ownerReferences) == 1 &&
+      object.metadata.ownerReferences.all(o, o.kind == 'Pod' && o.apiVersion == 'v1' &&
+        object.metadata.name.startsWith(o.name + '-env-')) &&
+      object.metadata.name.matches('-env-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$$')
+    message: Require an immutable Opaque environment owned by a Pod
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: covey-environment}
+spec:
+  policyName: covey-environment
   validationActions: [Deny]
   matchResources:
     namespaceSelector:

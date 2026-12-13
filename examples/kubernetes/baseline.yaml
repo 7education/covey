@@ -4,6 +4,7 @@ metadata:
   name: covey
   labels:
     pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: v1.33
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -29,11 +30,21 @@ metadata:
   name: covey-sandboxes
   labels:
     pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: v1.33
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: deny-by-default
+  name: default-deny
+  namespace: covey
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
   namespace: covey-sandboxes
 spec:
   podSelector: {}
@@ -54,6 +65,13 @@ rules:
   - apiGroups: [""]
     resources: [persistentvolumeclaims]
     verbs: [get, create]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    resourceNames: [default-deny]
+    verbs: [get]
   - apiGroups: [""]
     resources: [services]
     verbs: [create]

@@ -96,3 +96,24 @@ spec:
         pathType: Prefix
         backend:
           service: {name: covey, port: {number: 8494}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: control, namespace: covey}
+spec:
+  podSelector: {matchLabels: {app: covey}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - from:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ${INGRESS_NAMESPACE}}}
+    ports: [{protocol: TCP, port: 8494}]
+  egress:
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+      podSelector: {matchLabels: {k8s-app: kube-dns}}
+    ports:
+    - {protocol: UDP, port: 53}
+    - {protocol: TCP, port: 53}
+  - to:
+    - ipBlock: {cidr: ${DATABASE_IP}/32}
+    ports: [{protocol: TCP, port: 5432}]
