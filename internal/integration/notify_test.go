@@ -60,7 +60,7 @@ func TestManyEventsBecomeOneMail(t *testing.T) {
 	// Three approvals, as three separate events — the same shape a guard rail
 	// that catches three actions in a row produces.
 	for i := 0; i < 3; i++ {
-		appr, err := s.obs.CreateApproval(ctx, s.orgID, agent.ID, nil, "http.post", map[string]any{})
+		appr, err := s.obs.CreateApproval(ctx, s.orgID, agent.ID, nil, "http.post", "guardrail", map[string]any{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -116,7 +116,7 @@ func TestDecidedInTimeMeansNoMail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	appr, err := s.obs.CreateApproval(ctx, s.orgID, agent.ID, nil, "http.post", map[string]any{})
+	appr, err := s.obs.CreateApproval(ctx, s.orgID, agent.ID, nil, "http.post", "guardrail", map[string]any{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,6 +416,7 @@ func TestDoctorsPointsReachOnlyTheOrgAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	class := notify.ClassDecision
 	recipients := func(kind string) []string {
 		t.Helper()
 		if _, err := s.pool.Exec(ctx, `DELETE FROM notifications`); err != nil {
@@ -424,7 +425,7 @@ func TestDoctorsPointsReachOnlyTheOrgAdmin(t *testing.T) {
 		id := uuid.New()
 		if err := store.Emit(ctx, notify.Event{
 			OrgID: s.orgID, AgentID: agent.ID,
-			Class: notify.ClassDecision, Kind: kind, SubjectID: &id,
+			Class: class, Kind: kind, SubjectID: &id,
 			Title: "x", Link: "/inbox",
 		}); err != nil {
 			t.Fatal(err)
@@ -450,5 +451,14 @@ func TestDoctorsPointsReachOnlyTheOrgAdmin(t *testing.T) {
 	}
 	if got := recipients(notify.KindApproval); strings.Join(got, ",") != "admin@test.local,owner@test.local" {
 		t.Errorf("an approval reached %v, expected admin and owner", got)
+	}
+	// FR-004: an investigation is told to the owner too, a handover to the
+	// new owner alone.
+	class = notify.ClassOps
+	if got := recipients(notify.KindBreakGlass); strings.Join(got, ",") != "admin@test.local,owner@test.local" {
+		t.Errorf("a break glass reached %v, expected admin and owner", got)
+	}
+	if got := recipients(notify.KindOwnerChanged); strings.Join(got, ",") != "owner@test.local" {
+		t.Errorf("a handover reached %v, expected the new owner alone", got)
 	}
 }

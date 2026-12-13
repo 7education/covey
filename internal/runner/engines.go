@@ -74,7 +74,7 @@ func (p *Docker) resolveEngine(ctx context.Context, spec StartSandbox) (env []st
 	if v := strings.TrimSpace(os.Getenv(r.BinaryEnvName(spec.Engine))); v != "" {
 		return nil, "", "", nil
 	}
-	layer, err := p.EngineStore.EnsureWatched(ctx, r, engines.Auth{Secret: spec.EngineAuth}, spec.EngineWatch)
+	layer, err := p.EngineStore.EnsureWatched(ctx, r, engines.Auth{Secret: spec.EngineAuth, Missing: spec.EngineAuthMissing}, spec.EngineWatch)
 	if err != nil {
 		return nil, "", "", fmt.Errorf("engine %s: %w", spec.Engine, err)
 	}

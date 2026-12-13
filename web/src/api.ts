@@ -66,8 +66,17 @@ export type Agent = {
   services?: SandboxService[];
   warm_sandbox: boolean; // keeps the sandbox alive between wake phases (opt-in)
   status: string;
+  /** The person who answers for the agent (FR-004); none once they left. */
+  owner_id?: string;
   supervisor_id?: string;
   department_id?: string;
+  /** What the reading seat may do with this agent (FR-004): meta, view, work
+   *  or own. The server decides; the interface offers only what it allows. */
+  access?: "meta" | "view" | "work" | "own";
+  /** Who sees it: private, department or org; and what that visibility hands
+   *  out (view or work). */
+  visibility?: "private" | "department" | "org";
+  visibility_level?: "view" | "work";
   // Employee profile — the same fields as for Human (agents are
   // employees): role, contact, platform identifiers, configurable fields.
   job_title: string;
@@ -588,6 +597,9 @@ export type InboxEntry = {
   pending: boolean;
   created_at: string;
   decided_at?: string;
+  /** Whether this seat may decide the approval (FR-004). Absent = not sent
+   *  (older server, or not an approval). */
+  can_decide?: boolean;
   approval?: Approval;
   item?: ImprovementItem;
   question?: InboxQuestion;
@@ -1016,6 +1028,10 @@ export type Setting = {
  *  which project and account it names — neither is secret. */
 export type PlatformPush = {
   mode: "direct" | "relay" | "off";
+  /** Somebody chose the mode; false = it follows from what the installation has (#451). */
+  mode_chosen?: boolean;
+  /** Why push cannot work as configured (#489). */
+  problem?: "relay_self" | "direct_without_credentials" | "relay_accept_without_credentials";
   relay_url: string;
   relay_accept: boolean;
   credentials: {
@@ -1252,7 +1268,14 @@ export type EgressTemplate = {
 
 // Status: enforcement flag, configurable base allowlist of the org (applies to
 // alle Agenten) and ENV additions only changeable per config.
-export type EgressStatus = { enforced: boolean; open: boolean; defaults: EgressHost[]; env: string[] };
+export type EgressStatus = {
+  enforced: boolean;
+  open: boolean;
+  defaults: EgressHost[];
+  env: string[];
+  /** The organisation's own hosts, and whether each enforces (#448). */
+  runners?: { id: string; name: string; egress: "network" | "proxy" | "off" | ""; enforced: boolean }[];
+};
 
 // Built-in catalogue: curated host sets from the code, one click to take
 // them over as an org's own template.
@@ -1995,6 +2018,7 @@ export const ROLES = [
   "security",
   "auditor",
   "controlling",
+  "member",
 ] as const;
 
 

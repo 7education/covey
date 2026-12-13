@@ -281,6 +281,12 @@ the trigger step, in the same terms:
   its last signature, and the next check that succeeds is compared with it.
 - **Modes.** A workflow that is off starts nothing. In observe mode a trigger
   starts runs that record positions and do nothing else.
+- **Changing the mode.** A version that steers takes up the runs an observing
+  one left *watching*: each starts at the step it stands at, as if the case had
+  just arrived there — a colleague step hands out, a wait waits — and its
+  history says so. Without it a watching run held its case and no colleague was
+  ever picked (#578). Steer to observe leaves running steps alone: a task handed
+  out stays handed out; only new runs are not driven.
 
 ## 8. Actions — as a colleague
 
@@ -330,8 +336,12 @@ An **approval** names its person (e-mail, the part before the @, or display
 name). That person decides, and so may whoever manages agents; nobody else.
 Until the chat carries workflows, the question stands where the run waits — in
 the workflow's views and in "waits for you" on the overview — and is answered
-there (`POST …/runs/<id>/decide`). A **notify** step is not delivered yet; the
-run goes on and its history keeps the message.
+there (`POST …/runs/<id>/decide`). A **notify** step, a step over its limit
+and a run that stopped reach their person as a notification (`workflow_notice`,
+class *decision*: mail, on by default), naming the workflow and linking to it.
+The person is matched like an approval's; with nobody by that name in the
+organisation, the administrators get it, so a notice is never lost (#657). The
+run goes on either way, and its history keeps the message.
 
 The chat is the place for both (#440, #441): a card in the person's chat
 for an approval, a message for a notice — sent by the workflow, not by an agent.

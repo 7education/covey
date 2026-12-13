@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -874,6 +875,9 @@ func runServe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if err := runner.CheckMemoryLimit(cfg.SandboxMemory); err != nil {
 		return err
 	}
+	if err := runner.CheckCPULimits(cfg.SandboxCPUs, cfg.SandboxCPUShares, runtime.NumCPU()); err != nil {
+		return err
+	}
 	// Make hardening hints for non-local deployments visible.
 	for _, warn := range cfg.SecurityWarnings() {
 		log.Warn("security: " + warn)
@@ -1277,10 +1281,12 @@ func runServe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 			return fmt.Errorf("the built-in runner of organisation %s is paused — no sandbox runs on the control plane's machine", orgID)
 		}
 		docker := &runner.Docker{
-			RunnerID: runnerID,
-			Image:    cfg.SandboxImage,
-			DataDir:  cfg.DataDir,
-			Memory:   cfg.SandboxMemory,
+			RunnerID:  runnerID,
+			Image:     cfg.SandboxImage,
+			DataDir:   cfg.DataDir,
+			Memory:    cfg.SandboxMemory,
+			CPUs:      cfg.SandboxCPUs,
+			CPUShares: cfg.SandboxCPUShares,
 			// The engine catalogue, and the directory its layers land in
 			// (spec/26). An empty URL leaves both inert.
 			Engines:     engines.NewSource(cfg.EngineCatalogURL, engines.FileCacheFor(cfg.DataDir), log),
@@ -1449,6 +1455,7 @@ func runServe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Store:   workflow.NewStore(pool),
 		Backlog: backlogStore,
 		Agents:  registry,
+		Notices: notifyStore,
 		Log:     log,
 	}
 	// Gates and actions are the orchestrator's (#566): the heartbeat's gate,
@@ -1499,7 +1506,7 @@ func runServe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	// settings say, read anew each round. The environment gives the
 	// defaults; an account file named there is read once, here, and a broken
 	// one stops the start as it did before it could be set elsewhere.
-	pushEnv := settings.PushEnv{RelayURL: cfg.PushRelay, RelayAccept: cfg.PushRelayAccept}
+	pushEnv := settings.PushEnv{RelayURL: cfg.PushRelay, RelayAccept: cfg.PushRelayAccept, PublicURL: cfg.PublicURL}
 	if cfg.FCMCredentialsFile != "" {
 		raw, err := os.ReadFile(cfg.FCMCredentialsFile)
 		if err != nil {

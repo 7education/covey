@@ -118,9 +118,11 @@ func (d *doctor) check(ctx context.Context, pool *pgxpool.Pool) {
 	d.checkHomeStore(ctx, pool)
 	d.checkEgress(ctx)
 	d.checkRunners(ctx, pool)
+	d.checkRunnerEgress(ctx, pool)
 	d.checkEngines(ctx, pool)
 	d.checkAccounts(ctx, pool)
 	d.checkSiteAddress(ctx, pool)
+	d.checkPush(ctx, pool)
 }
 
 // checkMigrations says what a restart is about to do to the database — the one
