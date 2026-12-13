@@ -27,7 +27,7 @@ type Node struct {
 	RunnerID uuid.UUID
 	OrgID    uuid.UUID
 	Docker   *Docker // local home operations only
-	provider Provider
+	provider sandboxProvider
 	Log      *slog.Logger
 	Tags     []string
 	// Images this host holds. On a runner the image is a statement of
@@ -66,7 +66,8 @@ type Node struct {
 	watchers sync.WaitGroup
 	// turn holds, per agent, the end of the line: the channel the message
 	// currently being worked on closes when it is done. See inOrder.
-	turn map[uuid.UUID]chan struct{}
+	turn          map[uuid.UUID]chan struct{}
+	homeTransfers map[uuid.UUID]map[*context.CancelFunc]struct{}
 	// streams are the chunked answers under way, by correlation id, for the
 	// credits that let them continue (see pump).
 	streams map[string]*stream
@@ -133,7 +134,7 @@ type sandboxProc struct {
 	cancel   context.CancelFunc
 }
 
-func NewNode(runnerID, orgID uuid.UUID, provider Provider, log *slog.Logger) *Node {
+func NewNode(runnerID, orgID uuid.UUID, docker *Docker, log *slog.Logger) *Node {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -141,7 +142,10 @@ func NewNode(runnerID, orgID uuid.UUID, provider Provider, log *slog.Logger) *No
 	// own stderr as before, and into the ring the control plane reads. Wrapping
 	// in the constructor rather than at the call sites is what makes that true
 	// for the whole package — a logger passed on with WithAttrs keeps shipping.
-	docker, _ := provider.(*Docker)
+	var provider sandboxProvider
+	if docker != nil {
+		provider = docker
+	}
 	ring := newLogRing(slog.LevelInfo)
 	return &Node{
 		RunnerID: runnerID,
@@ -176,6 +180,7 @@ func (n *Node) Run(ctx context.Context, t Transport) error {
 		Running:  n.runningAgents(),
 
 		MaxSandboxes: n.MaxSandboxes,
+		Egress:       n.egressMode(),
 	})
 	if err != nil {
 		return err
@@ -282,6 +287,7 @@ func (n *Node) handle(ctx context.Context, t Transport, msg Message) {
 			n.reply(ctx, t, msg.ID, TypeSandboxFailed, SandboxResult{Err: err.Error()})
 			return
 		}
+		n.cancelTransfers(spec.AgentID)
 		n.inOrder(spec.AgentID, func() { n.start(ctx, t, msg.ID, spec) })
 	case TypeStopSandbox:
 		spec, err := decode[StopSandbox](msg)
@@ -289,6 +295,7 @@ func (n *Node) handle(ctx context.Context, t Transport, msg Message) {
 			n.reply(ctx, t, msg.ID, TypeSandboxStopped, SandboxResult{Err: err.Error()})
 			return
 		}
+		n.cancelTransfers(spec.AgentID)
 		n.inOrder(spec.AgentID, func() { n.stop(ctx, t, msg.ID, spec.AgentID) })
 	case TypeSyncHome:
 		req, err := decode[SyncHome](msg)
@@ -296,6 +303,7 @@ func (n *Node) handle(ctx context.Context, t Transport, msg Message) {
 			n.reply(ctx, t, msg.ID, TypeHomeSynced, HomeSynced{Err: err.Error()})
 			return
 		}
+		n.cancelTransfers(req.AgentID)
 		n.inOrder(req.AgentID, func() { n.sync(ctx, t, msg.ID, req) })
 	case TypeHomeOp:
 		op, err := decode[HomeOp](msg)
@@ -303,10 +311,10 @@ func (n *Node) handle(ctx context.Context, t Transport, msg Message) {
 			n.reply(ctx, t, msg.ID, TypeHomeResult, HomeResult{Err: err.Error()})
 			return
 		}
-		// In its own goroutine: a download of a few gigabytes must not stop the
-		// runner from starting a sandbox in the meantime.
+		// A remote helper shares the single-writer claim. Queue file operations
+		// in order but let lifecycle requests preempt long transfers.
 		if _, ok := n.provider.(remoteHomes); ok {
-			n.inOrder(op.AgentID, func() { n.homeOp(context.WithoutCancel(ctx), t, msg.ID, op) })
+			n.queueHome(ctx, t, msg.ID, op)
 		} else {
 			go n.homeOp(context.WithoutCancel(ctx), t, msg.ID, op)
 		}
@@ -395,7 +403,7 @@ func (n *Node) handle(ctx context.Context, t Transport, msg Message) {
 // plane that only saw it drop could not tell a successful update from a host
 // that fell over.
 func (n *Node) update(ctx context.Context, t Transport, id string, req Update) {
-	if _, ok := n.provider.(*Kubernetes); ok {
+	if _, ok := n.provider.(remoteHomes); ok {
 		n.reply(ctx, t, id, TypeUpdateResult, UpdateResult{Err: "update the runner image via GitOps"})
 		return
 	}
@@ -473,6 +481,39 @@ func (n *Node) runningAgents() []uuid.UUID {
 	return out
 }
 
+func (n *Node) queueHome(parent context.Context, t Transport, id string, op HomeOp) {
+	ctx, cancel := context.WithCancel(parent)
+	n.mu.Lock()
+	if n.homeTransfers == nil {
+		n.homeTransfers = make(map[uuid.UUID]map[*context.CancelFunc]struct{})
+	}
+	pending := n.homeTransfers[op.AgentID]
+	if pending == nil {
+		pending = make(map[*context.CancelFunc]struct{})
+		n.homeTransfers[op.AgentID] = pending
+	}
+	pending[&cancel] = struct{}{}
+	n.mu.Unlock()
+	n.inOrder(op.AgentID, func() {
+		defer cancel()
+		n.homeOp(ctx, t, id, op)
+		n.mu.Lock()
+		delete(pending, &cancel)
+		if len(pending) == 0 {
+			delete(n.homeTransfers, op.AgentID)
+		}
+		n.mu.Unlock()
+	})
+}
+
+func (n *Node) cancelTransfers(agent uuid.UUID) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for cancel := range n.homeTransfers[agent] {
+		(*cancel)()
+	}
+}
+
 // inOrder runs the work of a message beside the read loop, but keeps the
 // messages of ONE agent in the order they arrived.
 //
@@ -492,8 +533,7 @@ func (n *Node) runningAgents() []uuid.UUID {
 // next — the handover is arranged here in the read loop, which is what makes
 // the order the arrival order.
 //
-// Not for home_op: that is the file browser, and browsing an agent's home has
-// no business waiting an hour for its sandbox to start.
+// Local home operations can run independently. Remote ones share the claim.
 func (n *Node) inOrder(agentID uuid.UUID, work func()) {
 	n.mu.Lock()
 	prev := n.turn[agentID]
@@ -673,6 +713,16 @@ func (n *Node) copyPrevails(spec StartSandbox) string {
 		}
 		return ""
 	}
+	// In use on top of the very snapshot asked for: the copy is that state
+	// plus what the sandbox did since, so it is the later one — no clock
+	// needed. The clocks got it wrong for a copy secured at a start: the
+	// in-use mark is the runner's moment BEFORE the control plane records
+	// the secured state, so an hour of work read as older than its own
+	// snapshot, and the snapshot was materialised over it (#275).
+	if base := homestore.InUseOn(home); base != "" && base == spec.Snapshot {
+		return fmt.Sprintf("the working copy has been in use on top of %s since %s and was not synced since",
+			short8(base), homestore.InUseSince(home).Format(time.RFC3339))
+	}
 	if since := homestore.InUseSince(home); !since.IsZero() && since.After(spec.SnapshotAt) {
 		return fmt.Sprintf("the working copy has been in use since %s and was not synced since, the snapshot the control plane holds is from %s",
 			since.Format(time.RFC3339), spec.SnapshotAt.Format(time.RFC3339))
@@ -716,7 +766,10 @@ func (n *Node) secureCopyBeforeStart(ctx context.Context, t Transport, spec Star
 		AgentID: spec.AgentID, ManifestHash: res.ManifestHash,
 		TotalSize: res.TotalSize, Blocks: res.Blocks, BytesUp: res.BytesUp,
 	})
-	homestore.MarkInUse(home)
+	// In use on top of the state just secured: when the next wake asks for
+	// that very snapshot, the copy is it plus this run, whatever the two
+	// clocks say (#275).
+	homestore.MarkInUseOn(home, res.ManifestHash)
 }
 
 // ensureImage fetches an image if this host does not have it, and says how far
@@ -872,8 +925,11 @@ func (n *Node) addServices(ctx context.Context, t Transport, id string, req AddS
 		})
 		return
 	}
-	for _, image := range sandbox.ServiceImages(req.Services) {
-		n.ensureImage(ctx, t, req.AgentID, image)
+	// Remote service aliases are resolved to approved digests by the provider.
+	if _, remote := n.provider.(remoteHomes); !remote {
+		for _, image := range sandbox.ServiceImages(req.Services) {
+			n.ensureImage(ctx, t, req.AgentID, image)
+		}
 	}
 	started, err := n.provider.AddServices(ctx, req.AgentID, proc.container, req.Services)
 	if err != nil {
@@ -1211,7 +1267,7 @@ func (n *Node) restoreHome(ctx context.Context, t Transport, id string, spec Sta
 			"agent", spec.AgentID, "snapshot", short8(spec.Snapshot))
 		n.say(ctx, t, Progress{AgentID: spec.AgentID, Phase: PhaseHome, Done: true,
 			Detail: "the working copy on this host is the snapshot — nothing to bring"})
-		homestore.MarkInUse(home)
+		homestore.MarkInUseOn(home, spec.Snapshot)
 	} else if spec.Snapshot != "" && n.Blobs != nil {
 		home, uid, gid := n.Docker.AgentHome(spec.AgentID)
 		// Whose the restored files are. The runner is root on a runner host,
@@ -1304,8 +1360,14 @@ func (n *Node) restoreHome(ctx context.Context, t Transport, id string, spec Sta
 			// It now runs where every sandbox start passes — the provider,
 			// beside the chown of the home's top directory.
 			// From here a sandbox will soon run in it: the copy counts as
-			// changed until a sync records the opposite.
-			homestore.MarkInUse(home)
+			// changed until a sync records the opposite. Only a copy that IS
+			// the snapshot now (pruned to it) is that snapshot plus the run;
+			// one that kept files the snapshot does not know names no base.
+			if raeumen {
+				homestore.MarkInUseOn(home, hash)
+			} else {
+				homestore.MarkInUse(home)
+			}
 			n.Log.Info("home materialised", "agent", spec.AgentID,
 				"bytes_in", res.BytesIn, "ms", time.Since(began).Milliseconds())
 			n.say(ctx, t, Progress{
@@ -1336,6 +1398,12 @@ func (n *Node) restoreHome(ctx context.Context, t Transport, id string, spec Sta
 			return false
 		}
 	}
-
 	return true
+}
+
+func (n *Node) egressMode() string {
+	if _, remote := n.provider.(remoteHomes); remote {
+		return EgressProxy
+	}
+	return n.Docker.EgressMode()
 }

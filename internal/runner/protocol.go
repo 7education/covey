@@ -376,7 +376,26 @@ type Registered struct {
 	// its limit anyway. An older control plane that does not know the field
 	// still cannot overload a runner that does.
 	MaxSandboxes int `json:"max_sandboxes,omitempty"`
+	// Egress is how this host keeps its sandboxes to their allowlists (#448):
+	// EgressNetwork, EgressProxy or EgressOff. The allowlist lives on the
+	// control plane, but it is enforced where the sandbox runs, and an
+	// installation that says "enforced" while one of its hosts lets
+	// everything out says something untrue. Empty: a build from before the
+	// field, which says nothing either way.
+	Egress string `json:"egress,omitempty"`
 }
+
+// How a runner enforces egress for its sandboxes (Registered.Egress).
+const (
+	// EgressNetwork: the sandbox sits on an internal network whose only way
+	// out is the proxy — it cannot connect around it.
+	EgressNetwork = "network"
+	// EgressProxy: the proxy is set as HTTP(S)_PROXY; a sandbox that ignores
+	// the variables gets around it (cooperative).
+	EgressProxy = "proxy"
+	// EgressOff: nothing is enforced on this host.
+	EgressOff = "off"
+)
 
 // FeatureSelfUpdate: this runner understands `update` and can replace its own
 // binary. Missing from every build before it existed — those are installed once
@@ -455,6 +474,11 @@ type StartSandbox struct {
 	// an older control plane. The digest is checked either way, so this value
 	// opens a door and decides nothing.
 	EngineAuth string `json:"engine_auth,omitempty"`
+	// EngineAuthMissing says, when EngineAuth is empty although the entry
+	// names a secret, why the control plane found none: not set, not assigned
+	// to this agent, empty. The refusal of the download then says that instead
+	// of a fixed "not set" (#443). An older runner ignores it.
+	EngineAuthMissing string `json:"engine_auth_missing,omitempty"`
 	// EngineWatch is how the host reports the engine install while it runs.
 	//
 	// It is not part of the wire — `json:"-"`, and no control plane can set it.

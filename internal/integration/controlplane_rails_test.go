@@ -56,7 +56,7 @@ func TestControlPlaneWantsTheApproval(t *testing.T) {
 	}
 
 	// A granted approval the daemon's check consumed is accepted — once.
-	appr, err := s.obs.CreateApproval(ctx, s.orgID, agent.ID, &parent.ID, "covey:message", json.RawMessage(`{}`))
+	appr, err := s.obs.CreateApproval(ctx, s.orgID, agent.ID, &parent.ID, "covey:message", "guardrail", json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,5 +72,37 @@ func TestControlPlaneWantsTheApproval(t *testing.T) {
 	}
 	if resp := s.orch.MessageHuman(ctx, agent, parent.ID, req); !strings.Contains(resp.Error, "approval") {
 		t.Fatalf("the same approval a second time has to be refused: %+v", resp)
+	}
+}
+
+// TestCreateTaskKnowsTheSameIssue: an agent that words the same issue
+// differently on the next run gets no second task, and is told which one
+// already carries the work.
+func TestCreateTaskKnowsTheSameIssue(t *testing.T) {
+	s := newStack(t)
+	ctx := context.Background()
+	agent := s.newSupportAgent("engineer")
+	parent, err := s.backlog.Create(ctx, s.orgID, agent.ID, "Merge Requests betreuen", "", "manual", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := s.orch.CreateAgentTask(ctx, agent, parent.ID,
+		daemon.RequestCreateTask{Title: "educa/educa #866: Zugangsdaten im Klartext in .gitlab-ci.yml"})
+	if !first.OK {
+		t.Fatalf("the first task has to be created: %s", first.Error)
+	}
+	again := s.orch.CreateAgentTask(ctx, agent, parent.ID,
+		daemon.RequestCreateTask{Title: "educa #866: Klartext-Zugangsdaten in der CI-Konfiguration (Sicherheit)"})
+	if again.OK {
+		t.Fatalf("the same issue under another wording must not become a second task: %+v", again)
+	}
+	if !strings.Contains(again.Error, first.TaskID) {
+		t.Fatalf("the refusal has to name the task that already carries the work: %s", again.Error)
+	}
+
+	other := s.orch.CreateAgentTask(ctx, agent, parent.ID,
+		daemon.RequestCreateTask{Title: "educa/educa #865: Kein Migrationsschritt in den Deploy-Jobs"})
+	if !other.OK {
+		t.Fatalf("another issue is other work: %s", other.Error)
 	}
 }

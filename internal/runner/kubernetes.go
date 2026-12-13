@@ -1,3 +1,5 @@
+//go:build kubernetes
+
 package runner
 
 import (
@@ -21,7 +23,6 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 	"maps"
-	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -35,23 +36,28 @@ const (
 )
 
 type Kubernetes struct {
-	stats              kubeStats
-	config             *rest.Config
-	core               core.CoreV1Interface
-	net                network.NetworkingV1Interface
-	ns, runner, helper string
-	dnsServer          string
-	node               *Node
-	engine             *Docker
+	stats  kubeStats
+	config *rest.Config
+	core   core.CoreV1Interface
+	net    network.NetworkingV1Interface
+	kubeSettings
+	runner, helper string
+	node           *Node
+	engine         *Docker
 }
 
-func NewKubernetesNode(n *Node, helper string) error {
-	if !strings.Contains(helper, "@sha256:") {
+func NewKubernetesNode(ctx context.Context, n *Node, helper string) error {
+	if !pinnedImage.MatchString(helper) {
 		return errors.New("COVEY_HELPER_IMAGE must be digest pinned")
 	}
-	dnsServer := os.Getenv("COVEY_CLUSTER_DNS")
-	if addr, err := netip.ParseAddr(dnsServer); err != nil || addr.Zone() != "" || !addr.IsGlobalUnicast() {
-		return errors.New("COVEY_CLUSTER_DNS must be the cluster DNS service IP")
+	for _, image := range n.Images {
+		if !pinnedImage.MatchString(image) {
+			return errors.New("Kubernetes sandbox images must be digest pinned")
+		}
+	}
+	settings, err := readKubeSettings(os.Getenv)
+	if err != nil {
+		return err
 	}
 	cfg, e := rest.InClusterConfig()
 	if e != nil {
@@ -65,22 +71,47 @@ func NewKubernetesNode(n *Node, helper string) error {
 	if e != nil {
 		return e
 	}
-	k := &Kubernetes{dnsServer: dnsServer, config: cfg, core: c, net: nw, ns: "covey-sandboxes", runner: n.RunnerID.String(), helper: helper, node: n, engine: n.Docker}
+	k := &Kubernetes{kubeSettings: settings, config: cfg, core: c, net: nw, runner: n.RunnerID.String(), helper: helper, node: n, engine: n.Docker}
+	if err := k.checkIsolation(ctx); err != nil {
+		return err
+	}
 	n.provider = k
 	n.Docker = nil
 	return nil
 }
+
+// Check the operator-owned baseline before accepting work. Additional rules
+// are additive. Only cluster tests can prove effective CNI and DNS enforcement.
+func (k *Kubernetes) checkIsolation(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	policy, err := k.net.NetworkPolicies(k.ns).Get(ctx, "default-deny", meta.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("sandbox namespace %q requires default-deny: %w", k.ns, err)
+	}
+	spec := policy.Spec
+	if policy.DeletionTimestamp != nil || len(spec.PodSelector.MatchLabels)+len(spec.PodSelector.MatchExpressions) != 0 ||
+		len(spec.Ingress)+len(spec.Egress) != 0 || !slices.Contains(spec.PolicyTypes, netv1.PolicyTypeIngress) || !slices.Contains(spec.PolicyTypes, netv1.PolicyTypeEgress) {
+		return fmt.Errorf("default-deny must deny ingress and egress for every Pod in %q", k.ns)
+	}
+	return nil
+}
+
 func (k *Kubernetes) workDir() string { return k.engine.DataDir }
 func agentName(id uuid.UUID) string   { return "a-" + id.String() }
 func (k *Kubernetes) labels(id uuid.UUID, role string) map[string]string {
 	return map[string]string{runnerKey: k.runner, agentKey: id.String(), roleKey: role}
 }
 func (k *Kubernetes) pod(id uuid.UUID, role string) *v1.Pod {
-	return &v1.Pod{ObjectMeta: meta.ObjectMeta{Name: agentName(id), Namespace: k.ns, Labels: k.labels(id, role)}, Spec: v1.PodSpec{
-		RuntimeClassName: ptr.To("covey-gvisor"), RestartPolicy: v1.RestartPolicyNever, AutomountServiceAccountToken: ptr.To(false), EnableServiceLinks: ptr.To(false),
-		ImagePullSecrets: []v1.LocalObjectReference{{Name: "covey-pull"}},
-		SecurityContext:  &v1.PodSecurityContext{RunAsNonRoot: ptr.To(true), RunAsUser: ptr.To(int64(1001)), RunAsGroup: ptr.To(int64(1001)), FSGroup: ptr.To(int64(1001)), SeccompProfile: &v1.SeccompProfile{Type: v1.SeccompProfileTypeRuntimeDefault}},
+	p := &v1.Pod{ObjectMeta: meta.ObjectMeta{Name: agentName(id), Namespace: k.ns, Labels: k.labels(id, role)}, Spec: v1.PodSpec{
+		RuntimeClassName: ptr.To(k.runtimeClass), RestartPolicy: v1.RestartPolicyNever, AutomountServiceAccountToken: ptr.To(false), EnableServiceLinks: ptr.To(false),
+
+		SecurityContext: &v1.PodSecurityContext{RunAsNonRoot: ptr.To(true), RunAsUser: ptr.To(int64(1001)), RunAsGroup: ptr.To(int64(1001)), FSGroup: ptr.To(int64(1001)), SeccompProfile: &v1.SeccompProfile{Type: v1.SeccompProfileTypeRuntimeDefault}},
 	}}
+	if k.pullSecret != "" {
+		p.Spec.ImagePullSecrets = []v1.LocalObjectReference{{Name: k.pullSecret}}
+	}
+	return p
 }
 func containerSpec(name, image string) v1.Container {
 	return v1.Container{Name: name, Image: image, ImagePullPolicy: v1.PullIfNotPresent,
@@ -100,7 +131,7 @@ func (k *Kubernetes) homePod(id uuid.UUID) *v1.Pod {
 }
 func (k *Kubernetes) claim(ctx context.Context, id uuid.UUID) error {
 	pvc := &v1.PersistentVolumeClaim{ObjectMeta: meta.ObjectMeta{Name: agentName(id), Labels: k.labels(id, "home")}, Spec: v1.PersistentVolumeClaimSpec{
-		StorageClassName: ptr.To("csi-cinder-sc-retain"), AccessModes: []v1.PersistentVolumeAccessMode{v1.ReadWriteOncePod}, Resources: v1.VolumeResourceRequirements{Requests: v1.ResourceList{v1.ResourceStorage: resource.MustParse("32Gi")}}}}
+		StorageClassName: ptr.To(k.storageClass), AccessModes: []v1.PersistentVolumeAccessMode{v1.ReadWriteOncePod}, Resources: v1.VolumeResourceRequirements{Requests: v1.ResourceList{v1.ResourceStorage: k.homeSize.DeepCopy()}}}}
 	claims := k.core.PersistentVolumeClaims(k.ns)
 	_, err := claims.Create(ctx, pvc, meta.CreateOptions{})
 	if !apierrors.IsAlreadyExists(err) {
@@ -110,6 +141,9 @@ func (k *Kubernetes) claim(ctx context.Context, id uuid.UUID) error {
 	if err != nil {
 		return err
 	}
+	if old.Spec.StorageClassName == nil || *old.Spec.StorageClassName != k.storageClass {
+		return fmt.Errorf("home %s needs an explicit storage class migration before using %q", old.Name, k.storageClass)
+	}
 	if old.Labels[agentKey] != id.String() || old.Labels[runnerKey] != k.runner || !slices.Equal(old.Spec.AccessModes, pvc.Spec.AccessModes) || old.DeletionTimestamp != nil {
 		return errors.New("home ownership or access mismatch")
 	}
@@ -118,7 +152,7 @@ func (k *Kubernetes) claim(ctx context.Context, id uuid.UUID) error {
 func envVars(m map[string]string) []v1.EnvVar {
 	var out []v1.EnvVar
 	for _, key := range slices.Sorted(maps.Keys(m)) {
-		out = append(out, v1.EnvVar{Name: key, Value: strings.ReplaceAll(m[key], "$", "$$")})
+		out = append(out, v1.EnvVar{Name: key, Value: m[key]})
 	}
 	return out
 }
@@ -129,7 +163,7 @@ func (k *Kubernetes) sandboxPod(s StartSandbox, env []string, mount string) *v1.
 	// Do not inherit host search suffixes. A refused query for a host
 	// suffix can terminate lookup before the agent's service subdomain.
 	p.Spec.DNSPolicy = v1.DNSNone
-	p.Spec.DNSConfig = &v1.PodDNSConfig{Nameservers: []string{k.dnsServer}, Options: []v1.PodDNSConfigOption{{Name: "ndots", Value: ptr.To("1")}}, Searches: []string{p.Name + "." + k.ns + ".svc.cluster.local"}}
+	p.Spec.DNSConfig = &v1.PodDNSConfig{Nameservers: []string{k.dnsServer}, Options: []v1.PodDNSConfigOption{{Name: "ndots", Value: ptr.To("1")}}, Searches: []string{p.Name + "." + k.ns + ".svc." + k.clusterDomain}}
 	p.Spec.Volumes = append(p.Spec.Volumes, v1.Volume{Name: "stage", VolumeSource: v1.VolumeSource{EmptyDir: &v1.EmptyDirVolumeSource{}}})
 	init := p.Spec.Containers[0].DeepCopy()
 	init.Name = "prepare"
@@ -148,7 +182,7 @@ func (k *Kubernetes) sandboxPod(s StartSandbox, env []string, mount string) *v1.
 	maps.Copy(vars, s.Env)
 	vars["HOME"] = sandboxHome
 	vars["COVEY_HOME"] = sandboxHome
-	proxy := egressURLWithCreds("http://covey-runner.covey.svc.cluster.local:8495", s.AgentID.String(), s.EgressToken)
+	proxy := egressURLWithCreds("http://"+k.proxyService+".svc."+k.clusterDomain+":8495", s.AgentID.String(), s.EgressToken)
 	for _, kv := range append(env, proxyEnvVars(proxy, "localhost,127.0.0.1,::1")...) {
 		key, value, _ := strings.Cut(kv, "=")
 		vars[key] = value
@@ -166,6 +200,9 @@ func (k *Kubernetes) Start(ctx context.Context, s StartSandbox) (string, []sandb
 	if s.AgentID == uuid.Nil || s.OrgID != k.node.OrgID || s.EgressToken == "" || !slices.Contains(k.node.Images, s.Image) {
 		return "", nil, errors.New("invalid agent, organisation, egress token or unapproved image")
 	}
+	if err := k.checkIsolation(ctx); err != nil {
+		return "", nil, err
+	}
 	if err := k.claim(ctx, s.AgentID); err != nil {
 		return "", nil, err
 	}
@@ -173,7 +210,7 @@ func (k *Kubernetes) Start(ctx context.Context, s StartSandbox) (string, []sandb
 	if err != nil {
 		return "", nil, err
 	}
-	p, err := k.core.Pods(k.ns).Create(ctx, k.sandboxPod(s, env, dst), meta.CreateOptions{})
+	p, err := k.createWithEnv(ctx, k.sandboxPod(s, env, dst))
 	if err != nil {
 		return "", nil, err
 	}
@@ -217,6 +254,34 @@ func (k *Kubernetes) Start(ctx context.Context, s StartSandbox) (string, []sandb
 	success = true
 	return p.Name, runs, nil
 }
+
+// Send only references in the Pod request. The init gate cannot release
+// the agent until its immutable Secret has been created. Use a fresh name
+// for every incarnation so a replacement never reads an old token.
+func (k *Kubernetes) createWithEnv(ctx context.Context, p *v1.Pod) (*v1.Pod, error) {
+	name := p.Name + "-env-" + uuid.NewString()
+	data := map[string][]byte{}
+	for i := range p.Spec.Containers {
+		for j := range p.Spec.Containers[i].Env {
+			v := &p.Spec.Containers[i].Env[j]
+			key := fmt.Sprintf("c%d-%d", i, j)
+			data[key] = []byte(v.Value)
+			v.Value = ""
+			v.ValueFrom = &v1.EnvVarSource{SecretKeyRef: &v1.SecretKeySelector{LocalObjectReference: v1.LocalObjectReference{Name: name}, Key: key}}
+		}
+	}
+	created, err := k.core.Pods(k.ns).Create(ctx, p, meta.CreateOptions{})
+	if err != nil || len(data) == 0 {
+		return created, err
+	}
+	secret := &v1.Secret{ObjectMeta: meta.ObjectMeta{Name: name, Labels: p.Labels, OwnerReferences: owner(created)}, Type: v1.SecretTypeOpaque, Immutable: ptr.To(true), Data: data}
+	if _, err = k.core.Secrets(k.ns).Create(ctx, secret, meta.CreateOptions{}); err != nil {
+		k.discard(created)
+		return nil, fmt.Errorf("provision environment for %s: %w", p.Name, err)
+	}
+	return created, nil
+}
+
 func owner(p *v1.Pod) []meta.OwnerReference {
 	return []meta.OwnerReference{{APIVersion: "v1", Kind: "Pod", Name: p.Name, UID: p.UID}}
 }
@@ -227,13 +292,14 @@ func (k *Kubernetes) serviceNetwork(ctx context.Context, p *v1.Pod, id uuid.UUID
 	if e != nil {
 		return e
 	}
-	// Only the owning agent may initiate a connection to these endpoints.
+	// Only the owning agent may initiate connections. Select both directions
+	// for services and give them no egress rules, including DNS.
 	for _, in := range []bool{true, false} {
 		md.Name = p.Name + "-out"
 		spec := netv1.NetworkPolicySpec{PodSelector: meta.LabelSelector{MatchLabels: p.Labels}, PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeEgress}, Egress: []netv1.NetworkPolicyEgressRule{{To: []netv1.NetworkPolicyPeer{{PodSelector: &meta.LabelSelector{MatchLabels: svc}}}}}}
 		if in {
 			md.Name = p.Name + "-in"
-			spec = netv1.NetworkPolicySpec{PodSelector: meta.LabelSelector{MatchLabels: svc}, PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}, Ingress: []netv1.NetworkPolicyIngressRule{{From: []netv1.NetworkPolicyPeer{{PodSelector: &meta.LabelSelector{MatchLabels: p.Labels}}}}}}
+			spec = netv1.NetworkPolicySpec{PodSelector: meta.LabelSelector{MatchLabels: svc}, PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress, netv1.PolicyTypeEgress}, Ingress: []netv1.NetworkPolicyIngressRule{{From: []netv1.NetworkPolicyPeer{{PodSelector: &meta.LabelSelector{MatchLabels: p.Labels}}}}}}
 		}
 		if _, e = k.net.NetworkPolicies(k.ns).Create(ctx, &netv1.NetworkPolicy{ObjectMeta: md, Spec: spec}, meta.CreateOptions{}); e != nil {
 			return e
@@ -244,6 +310,9 @@ func (k *Kubernetes) serviceNetwork(ctx context.Context, p *v1.Pod, id uuid.UUID
 func (k *Kubernetes) AddServices(ctx context.Context, id uuid.UUID, name string, services []sandbox.Service) (runs []sandbox.ServiceRun, err error) {
 	services, err = sandbox.ValidateServices(services)
 	if err != nil || len(services) == 0 {
+		return nil, err
+	}
+	if err := k.checkIsolation(ctx); err != nil {
 		return nil, err
 	}
 	pods := k.core.Pods(k.ns)
@@ -264,7 +333,7 @@ func (k *Kubernetes) AddServices(ctx context.Context, id uuid.UUID, name string,
 	}()
 	for _, s := range services {
 		image := os.Getenv("COVEY_SERVICE_" + strings.ToUpper(strings.NewReplacer(":", "_", "-", "_", ".", "_").Replace(s.Image)))
-		if !strings.Contains(image, "@sha256:") {
+		if !pinnedImage.MatchString(image) {
 			return nil, fmt.Errorf("service image %q not approved", s.Image)
 		}
 		p := k.pod(id, "service")
@@ -291,7 +360,7 @@ func (k *Kubernetes) AddServices(ctx context.Context, id uuid.UUID, name string,
 		c.VolumeMounts = []v1.VolumeMount{{Name: "data", MountPath: data}}
 		p.Spec.Volumes = []v1.Volume{{Name: "data", VolumeSource: v1.VolumeSource{EmptyDir: &v1.EmptyDirVolumeSource{SizeLimit: ptr.To(resource.MustParse("4Gi"))}}}}
 		p.Spec.Containers = []v1.Container{c}
-		p, err = pods.Create(ctx, p, meta.CreateOptions{})
+		p, err = k.createWithEnv(ctx, p)
 		if err != nil {
 			return nil, err
 		}
@@ -399,7 +468,7 @@ func (k *Kubernetes) await(ctx context.Context, p *v1.Pod, name string) (v1.Cont
 		if name == "agent" && statusOf(current, "prepare").State.Terminated != nil && statusOf(current, "prepare").State.Terminated.ExitCode != 0 {
 			return st, errors.New("initialization failed")
 		}
-		if w := st.State.Waiting; w != nil && (w.Reason == "ImagePullBackOff" || w.Reason == "InvalidImageName" || w.Reason == "CreateContainerConfigError") {
+		if w := st.State.Waiting; w != nil && (w.Reason == "ImagePullBackOff" || w.Reason == "InvalidImageName" || (w.Reason == "CreateContainerConfigError" && !strings.Contains(w.Message, "-env-"))) {
 			return st, errors.New(w.Reason)
 		}
 		select {
@@ -418,7 +487,11 @@ func (k *Kubernetes) Wait(ctx context.Context, name string) string {
 			return "deleted"
 		}
 		if e != nil {
-			time.Sleep(time.Second)
+			select {
+			case <-ctx.Done():
+				return ctx.Err().Error()
+			case <-time.After(time.Second):
+			}
 			continue
 		}
 		if uid != "" && uid != p.UID {
@@ -435,13 +508,22 @@ func (k *Kubernetes) Wait(ctx context.Context, name string) string {
 		}
 		w, e := pods.Watch(ctx, meta.ListOptions{FieldSelector: fields.OneTermEqualSelector("metadata.name", name).String(), ResourceVersion: p.ResourceVersion})
 		if e != nil {
-			time.Sleep(time.Second)
+			select {
+			case <-ctx.Done():
+				return ctx.Err().Error()
+			case <-time.After(time.Second):
+			}
 			continue
 		}
-		event, ok := <-w.ResultChan()
-		w.Stop()
-		if ok && event.Type == watch.Deleted {
-			return "deleted"
+		select {
+		case <-ctx.Done():
+			w.Stop()
+			return ctx.Err().Error()
+		case event, ok := <-w.ResultChan():
+			w.Stop()
+			if ok && event.Type == watch.Deleted {
+				return "deleted"
+			}
 		}
 	}
 	return ctx.Err().Error()
@@ -484,6 +566,9 @@ func (k *Kubernetes) Pull(ctx context.Context, image string) (string, error) {
 func (k *Kubernetes) PullWatched(ctx context.Context, image string, _ func(PullProgress)) (string, error) {
 	if !slices.Contains(k.node.Images, image) {
 		return "", errors.New("unapproved image")
+	}
+	if err := k.checkIsolation(ctx); err != nil {
+		return "", err
 	}
 	p := k.pod(uuid.New(), "pull")
 	p.Spec.ActiveDeadlineSeconds = ptr.To(int64(660))

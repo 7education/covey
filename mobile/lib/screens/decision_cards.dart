@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 
 import '../api.dart';
 import '../chat_text.dart';
+import '../enter_sends.dart';
 import '../i18n.dart';
 import '../icons.dart';
 import '../live.dart';
@@ -30,6 +31,10 @@ const _decidingRoles = {'org_admin', 'platform_admin', 'agent_owner', 'security'
 const _restrictedRoles = {'org_admin', 'platform_admin', 'security'};
 
 bool mayDecide(Me me) => _decidingRoles.contains(me.role);
+
+/// Whether this seat may decide this approval: the server's word where it
+/// sent one (FR-004), otherwise the role.
+bool mayDecideEntry(Me me, InboxEntry e) => e.canDecide ?? mayDecide(me);
 
 /// Controlling decides costs, nothing else (as the web's inbox): it sees the
 /// approvals, not the open points of a review. A question (#797) the server
@@ -299,18 +304,22 @@ class _QuestionCardState extends State<QuestionCard> {
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             Expanded(
-              child: TextField(
-                key: ValueKey('question-reply:${widget.entry.id}'),
+              child: EnterSends(
                 controller: _text,
-                enabled: !_busy,
-                minLines: 1,
-                maxLines: 5,
-                textCapitalization: TextCapitalization.sentences,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  hintText: context.t('chat.placeholderAnswer'),
-                  isDense: true,
-                  border: const OutlineInputBorder(),
+                onSend: _busy || _text.text.trim().isEmpty ? null : _send,
+                child: TextField(
+                  key: ValueKey('question-reply:${widget.entry.id}'),
+                  controller: _text,
+                  enabled: !_busy,
+                  minLines: 1,
+                  maxLines: 5,
+                  textCapitalization: TextCapitalization.sentences,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    hintText: context.t('chat.placeholderAnswer'),
+                    isDense: true,
+                    border: const OutlineInputBorder(),
+                  ),
                 ),
               ),
             ),
@@ -438,7 +447,7 @@ class _ApprovalCardState extends State<ApprovalCard> with _Deciding {
   Widget build(BuildContext context) {
     final c = context.colors;
     final a = widget.entry.approval!;
-    final may = mayDecide(widget.me) && !refused;
+    final may = mayDecideEntry(widget.me, widget.entry) && !refused;
     final editing = _edit != null;
     return _Frame(
       kind: context.t('inbox.type.approval'),

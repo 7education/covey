@@ -1,13 +1,16 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
 
 	"github.com/google/uuid"
 
+	"covey/internal/access"
 	"covey/internal/egress"
+	"covey/internal/runner"
 )
 
 // --- Egress: per-agent allowlist via templates + own hosts, plus monitoring ---
@@ -36,7 +39,41 @@ func (s *Server) handleEgressStatus(w http.ResponseWriter, r *http.Request) {
 		"open":     open,
 		"defaults": defaults,
 		"env":      s.EgressDefaults,
+		"runners":  s.egressRunners(r.Context(), p.OrgID),
 	})
+}
+
+// egressRunner is how one of the organisation's own hosts enforces egress.
+type egressRunner struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+	// Egress as the runner's last handshake said: network, proxy, off, or
+	// empty for a build that does not say.
+	Egress   string `json:"egress"`
+	Enforced bool   `json:"enforced"`
+}
+
+// egressRunners: "enforced" above is the control plane's own sandboxes. A
+// registered runner enforces on its host, or does not, and the status says
+// which, host by host (#448). A runner that never connected is left out: it
+// runs nothing.
+func (s *Server) egressRunners(ctx context.Context, orgID uuid.UUID) []egressRunner {
+	out := []egressRunner{}
+	if s.Runners == nil {
+		return out
+	}
+	all, err := s.Runners.ListForOrg(ctx, orgID)
+	if err != nil {
+		return out
+	}
+	for _, rn := range all {
+		if rn.Kind != "remote" || rn.LastSeenAt == nil {
+			continue
+		}
+		out = append(out, egressRunner{ID: rn.ID, Name: rn.Name, Egress: rn.Egress,
+			Enforced: rn.Egress == runner.EgressNetwork || rn.Egress == runner.EgressProxy})
+	}
+	return out
 }
 
 // handleSetEgressOpen opens or closes egress for the caller's organisation
@@ -228,7 +265,7 @@ func (s *Server) handleImportEgressBuiltin(w http.ResponseWriter, r *http.Reques
 // --- Assignment + agent-owned hosts ---
 
 func (s *Server) handleAgentEgress(w http.ResponseWriter, r *http.Request) {
-	// Checked by agentScoped (server.go) — the agent is already settled here.
+	// Checked by agentAccess (access.go) — the agent is already settled here.
 	agentID := agentFrom(r).ID
 	cfg, err := s.EgressStore.AgentConfig(r.Context(), agentID)
 	if err != nil {
@@ -247,7 +284,7 @@ func (s *Server) handleUnassignEgressTemplate(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) setAgentTemplate(w http.ResponseWriter, r *http.Request, assigned bool) {
-	// Checked by agentScoped (server.go) — the agent is already settled here.
+	// Checked by agentAccess (access.go) — the agent is already settled here.
 	agentID := agentFrom(r).ID
 	tid, err := uuid.Parse(r.PathValue("tid"))
 	if err != nil {
@@ -262,7 +299,7 @@ func (s *Server) setAgentTemplate(w http.ResponseWriter, r *http.Request, assign
 }
 
 func (s *Server) handleAddAgentEgressHost(w http.ResponseWriter, r *http.Request) {
-	// Checked by agentScoped (server.go) — the agent is already settled here.
+	// Checked by agentAccess (access.go) — the agent is already settled here.
 	agentID := agentFrom(r).ID
 	var in struct{ Pattern, Note string }
 	if err := readJSON(r, &in); err != nil {
@@ -278,7 +315,7 @@ func (s *Server) handleAddAgentEgressHost(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleDeleteAgentEgressHost(w http.ResponseWriter, r *http.Request) {
-	// Checked by agentScoped (server.go) — the agent is already settled here.
+	// Checked by agentAccess (access.go) — the agent is already settled here.
 	agentID := agentFrom(r).ID
 	hid, err := uuid.Parse(r.PathValue("hid"))
 	if err != nil {
@@ -304,7 +341,7 @@ func (s *Server) handleEgressLog(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// This route is org-wide; the agent arrives as a query filter and not
-		// from the path — agentScoped does not apply here, so membership has to
+		// from the path — agentAccess does not apply here, so membership has to
 		// be checked by hand. Via the registry, not via our own SQL: the one
 		// who knows the schema is the store.
 		if a, err := s.Registry.Get(r.Context(), id); err != nil || a.OrgID != p.OrgID {
@@ -320,7 +357,16 @@ func (s *Server) handleEgressLog(w http.ResponseWriter, r *http.Request) {
 		mapErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, entries)
+	lv, ok := s.visibleLevels(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, keepVisible(lv, access.Meta, entries, func(e egress.LogEntry) uuid.UUID {
+		if e.AgentID == nil {
+			return uuid.Nil
+		}
+		return *e.AgentID
+	}))
 }
 
 // handleEgressStats returns the 24h summary for the monitoring tiles.

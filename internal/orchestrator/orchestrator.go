@@ -903,6 +903,23 @@ func (o *Orchestrator) system(ctx context.Context, orgID uuid.UUID, name string)
 }
 
 func (o *Orchestrator) heartbeatHasWork(ctx context.Context, agentID, orgID uuid.UUID, condition string) (bool, string) {
+	return o.heartbeatCheck(ctx, agentID, orgID, condition, "")
+}
+
+// sinceWorkChecker is a plugin that can report the state after a run against
+// the state the run was woken on: an item someone ELSE wrote to since `fired`
+// comes back at its fired version, so the watermark does not take that
+// activity for the run's own (see refreshWorkSignature). Declared here rather
+// than in the SDK, like actionScoper: covey is its only caller, and a plugin
+// without it keeps the previous behaviour.
+type sinceWorkChecker interface {
+	HasWorkSignedSince(ctx context.Context, cred target.Credential, kind, fired string) (bool, string, error)
+}
+
+// heartbeatCheck is heartbeatHasWork with the firing state of a run: with
+// fired set and a plugin that implements sinceWorkChecker, the signature
+// holds back items that received foreign activity since then.
+func (o *Orchestrator) heartbeatCheck(ctx context.Context, agentID, orgID uuid.UUID, condition, fired string) (bool, string) {
 	system, kind, _ := strings.Cut(condition, ":")
 	// Through the store, not through the compiled registry: a manifest plugin
 	// does not stand there, but it can answer the question when its file has
@@ -964,7 +981,11 @@ func (o *Orchestrator) heartbeatHasWork(ctx context.Context, agentID, orgID uuid
 	case target.SignedWorkChecker:
 		// Additionally returns the signature of the backlog — with it the
 		// dispatch suppresses a wake on a state that has already been seen.
-		has, sig, err = c.HasWorkSigned(cctx, cred, kind)
+		if since, ok := c.(sinceWorkChecker); ok && fired != "" {
+			has, sig, err = since.HasWorkSignedSince(cctx, cred, kind, fired)
+		} else {
+			has, sig, err = c.HasWorkSigned(cctx, cred, kind)
+		}
 	case target.KindWorkChecker:
 		if kind == "" {
 			has, err = c.HasWork(cctx, cred)
@@ -1040,11 +1061,16 @@ func (o *Orchestrator) rememberWorkSignature(ctx context.Context, agentID uuid.U
 // (target.SignatureWriter): without one, every change comes from outside and
 // the watermark has to stay where it is, so the next tick fires for it.
 //
-// What remains is the narrow case of a foreign comment landing on exactly the
-// thread the agent commented on itself, in exactly that window. Only the ids of
-// the notes written by the agent itself could separate that — the recording
-// carries the action, not the id of the note it produced (see
-// spec/03-lifecycle-scheduling.md).
+// What remained was a foreign comment landing in the window of a run that did
+// write: on another item, or on exactly the thread the agent commented on
+// itself. The item-by-item watermark took every item that moved for one the
+// run worked on, so a person's reply that arrived while the agent was still
+// busy was marked as handled and woke nobody. A plugin that can tell its
+// token holder's activity from everyone else's (sinceWorkChecker) now answers
+// the post-run check against the firing state: an item someone else wrote to
+// since then comes back at its fired version, counts as not worked on, and
+// the next tick fires for it. A plugin without it keeps the old behaviour
+// (see spec/03-lifecycle-scheduling.md).
 //
 // The check runs synchronously in the completion path, after the task is
 // already finished: the watermark has to be settled before the next tick can
@@ -1068,7 +1094,13 @@ func (o *Orchestrator) refreshWorkSignature(ctx context.Context, agentID, orgID 
 			"agent", agentID, "name", name, "system", condition)
 		return
 	}
-	has, sig := o.heartbeatHasWork(ctx, agentID, orgID, condition)
+	var fired string
+	if err := o.Pool.QueryRow(ctx,
+		"SELECT fired_work_sig FROM agent_heartbeats WHERE agent_id=$1 AND name=$2",
+		agentID, name).Scan(&fired); err != nil {
+		fired = ""
+	}
+	has, sig := o.heartbeatCheck(ctx, agentID, orgID, condition, fired)
 	if !has {
 		o.rememberWorkSignature(ctx, agentID, name, "")
 	} else if sig != "" {
@@ -1571,16 +1603,18 @@ func (o *Orchestrator) wake(ctx context.Context, agent agents.Agent) (DaemonLink
 		}
 	}
 
+	engineAuth, engineAuthMissing := o.engineDownloadSecret(ctx, agent)
 	sandbox, err := o.Provider.Start(ctx, SandboxSpec{
-		AgentID:     agent.ID,
-		OrgID:       agent.OrgID,
-		Image:       agent.SandboxImage,
-		Engine:      agent.Runtime,
-		EngineAuth:  o.engineDownloadSecret(ctx, agent),
-		RunnerTags:  agent.RunnerTags,
-		EgressToken: egressToken,
-		Env:         env,
-		Services:    agent.Services,
+		AgentID:           agent.ID,
+		OrgID:             agent.OrgID,
+		Image:             agent.SandboxImage,
+		Engine:            agent.Runtime,
+		EngineAuth:        engineAuth,
+		EngineAuthMissing: engineAuthMissing,
+		RunnerTags:        agent.RunnerTags,
+		EgressToken:       egressToken,
+		Env:               env,
+		Services:          agent.Services,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -3265,9 +3299,11 @@ const (
 //   - Length (maxAgentTaskChain) — the backstop under it, for a relay across
 //     many stations.
 //   - Width (maxAgentTasksPerRun) — a run spins off a limited amount.
-//   - Duplicates — if an open task with the same title already exists at the
-//     target agent, no second one is created. That is exactly where loops fail
-//     in which every run creates the same task again.
+//   - Duplicates — if an open task for the same work already exists at the
+//     target agent (the same title, or the same issue or merge request named
+//     in it, backlog.SameWork), no second one is created. That is exactly
+//     where loops fail in which every run creates the same task again, worded
+//     a little differently each time.
 //
 // The delegation stays within the organization: the target agent is resolved by
 // its slug **within the sender's org**.
@@ -3312,6 +3348,9 @@ func (o *Orchestrator) CreateAgentTask(ctx context.Context, agent agents.Agent, 
 		if found.Draft() {
 			return fail(fmt.Sprintf("agent %q has not been hired yet — no delegation", slug))
 		}
+		if ok, why := o.mayDelegate(ctx, agent, found); !ok {
+			return fail(why)
+		}
 		targetAgent = found
 	}
 
@@ -3350,12 +3389,15 @@ func (o *Orchestrator) CreateAgentTask(ctx context.Context, agent agents.Agent, 
 	if children >= maxAgentTasksPerRun {
 		return fail(fmt.Sprintf("this run has already created %d tasks — that is the limit", children))
 	}
-	dup, err := o.Backlog.OpenWithTitle(ctx, targetAgent.ID, title)
+	// The same work under another wording counts as well: an agent names the
+	// issue it is about the same way on every run, and the rest of the title
+	// differently (backlog.SameWork).
+	dup, err := o.Backlog.OpenDuplicate(ctx, targetAgent.ID, title)
 	if err != nil {
 		return fail("duplicate check failed")
 	}
-	if dup {
-		return fail(fmt.Sprintf("there is already an open task %q at %s — no second one created", title, targetAgent.Slug))
+	if dup != nil {
+		return fail(duplicateTaskMessage(*dup, targetAgent.Slug))
 	}
 
 	created, err := o.Backlog.CreateChild(ctx, taskID, backlog.ChildSpec{
@@ -3390,6 +3432,20 @@ func (o *Orchestrator) CreateAgentTask(ctx context.Context, agent agents.Agent, 
 			targetAgent.Slug)
 	}
 	return resp
+}
+
+// duplicateTaskMessage tells the agent which task already carries the work,
+// and, for a parked one, that the question is already with a person: a run
+// that finds its question unanswered must not ask it a second time in a new
+// task, it only puts the same question into the inbox again.
+func duplicateTaskMessage(dup backlog.Task, slug string) string {
+	msg := fmt.Sprintf("there is already an open task for this at %s: %q (%s, state %s) — no second one created",
+		slug, dup.Title, dup.ID, dup.State)
+	if dup.State == backlog.StateBlocked {
+		msg += ". It is waiting for a person's answer to its question. Do not ask again in a new task; " +
+			"the task resumes by itself when the answer comes. Add what is new as a note on that task instead (covey/add_note)."
+	}
+	return msg
 }
 
 // brokerWiki serves the agent's wiki tools (covey/wiki_*, spec/05) against the
@@ -3692,24 +3748,34 @@ func (o *Orchestrator) systemCredentialKey(ctx context.Context, agent agents.Age
 // secret_request makes below, and it is ACCESS.md's and the agent's assignment's
 // to make — here the secret opens the download of bytes the catalogue already
 // pinned by digest, so a value in the wrong hands buys a 401 and nothing else.
-func (o *Orchestrator) engineDownloadSecret(ctx context.Context, agent agents.Agent) string {
+func (o *Orchestrator) engineDownloadSecret(ctx context.Context, agent agents.Agent) (value, missing string) {
 	if o.Engines == nil || agent.Runtime == "" {
-		return ""
+		return "", ""
 	}
 	r, ok := o.Engines.For(ctx, agent.Runtime, "")
 	if !ok || r.SecretName() == "" {
-		return ""
+		return "", ""
 	}
 	value, err := o.Secrets.Resolve(ctx, agent.OrgID, agent.ID, r.SecretName())
+	// The first name is the one the entry wants; a fallback is the name an
+	// older entry used (#664), read only when the first holds nothing.
+	for _, fb := range r.SecretNames()[1:] {
+		if err == nil && strings.TrimSpace(value) != "" {
+			break
+		}
+		if v, ferr := o.Secrets.Resolve(ctx, agent.OrgID, agent.ID, fb); ferr == nil && strings.TrimSpace(v) != "" {
+			value, err = v, nil
+		}
+	}
 	if err != nil || strings.TrimSpace(value) == "" {
 		// A named secret that does not arrive is exactly as rare as it is
 		// unexplainable from the outside — the field case behind issue #293
 		// refused for two hours while the secret stood in the store, assigned,
-		// and nothing said why. The download refuses too, but its sentence
-		// names the places it looked, never what this side found; one entry
-		// here says store or seal or empty, and the search ends at the first
-		// reading. An unassigned secret lands here too: naming it is what the
-		// assignment screen cannot see from its own side.
+		// and nothing said why. One entry here says what this side found, and
+		// the same words go to the download's refusal (#443), so the search
+		// ends at the first reading. An unassigned secret lands here too:
+		// naming it is what the assignment screen cannot see from its own side.
+		missing = o.whyNoSecret(ctx, agent, r.SecretName(), err)
 		if o.Obs != nil {
 			why := "empty"
 			if err != nil {
@@ -3717,12 +3783,35 @@ func (o *Orchestrator) engineDownloadSecret(ctx context.Context, agent agents.Ag
 			}
 			_ = o.Obs.Record(ctx, agent.OrgID, agent.ID, nil, observability.KindLifecycle, map[string]any{
 				"status": "engine_auth_unavailable", "engine": agent.Runtime,
-				"secret": r.SecretName(), "reason": why,
+				"secret": r.SecretName(), "reason": why, "missing": missing,
 			})
 		}
-		return ""
+		return "", missing
 	}
-	return strings.TrimSpace(value)
+	return strings.TrimSpace(value), ""
+}
+
+// whyNoSecret says, in the words a refusal ends with, why an agent's secret
+// did not resolve: a read failure, nothing of that name in the organisation, a
+// value that holds nothing, or one that exists but is not assigned to it.
+func (o *Orchestrator) whyNoSecret(ctx context.Context, agent agents.Agent, key string, resolveErr error) string {
+	if resolveErr != nil && !errors.Is(resolveErr, secrets.ErrNotFound) {
+		return "could not be read (" + resolveErr.Error() + ")"
+	}
+	org, err := o.Secrets.Get(ctx, agent.OrgID, key)
+	switch {
+	case errors.Is(err, secrets.ErrNotFound):
+		return "is not set in this organisation, nor for this agent"
+	case err != nil:
+		return "could not be read (" + err.Error() + ")"
+	case strings.TrimSpace(org) == "":
+		return "is set but empty"
+	case resolveErr == nil:
+		// Resolved, and empty: the agent's own value holds nothing.
+		return "is set for this agent but empty"
+	default:
+		return "exists in the organisation but is not assigned to this agent"
+	}
 }
 
 // brokerTarget passes the definition of a manifest plugin into the sandbox —
@@ -3792,7 +3881,7 @@ func (o *Orchestrator) decideAction(ctx context.Context, agent agents.Agent, tas
 			Reason: "forbidden by guard rail " + verdict.Rule.Pattern}
 
 	case guardrails.RequireApproval:
-		v := o.approvalGate(ctx, agent, &taskID, req.Action, json.RawMessage(req.Params), paramBinding(json.RawMessage(req.Params)))
+		v := o.approvalGate(ctx, agent, &taskID, req.Action, json.RawMessage(req.Params), paramBinding(json.RawMessage(req.Params)), observability.OriginGuardrail)
 		switch {
 		case v.Error != "":
 			return daemon.ApprovalDecision{RequestID: req.RequestID, Status: "denied", Reason: v.Error}
@@ -3856,8 +3945,11 @@ type gateVerdict struct {
 // from params, and stored with the approval, so only a repeat of exactly the
 // parameters a human saw consumes it. A reviewer's correction moves the
 // binding to the corrected text (RebindCorrected).
+//
+// origin says who asked for the yes (observability.Origin*): a guard rail, or
+// the work itself — it decides who may give it (FR-004).
 func (o *Orchestrator) approvalGate(ctx context.Context, agent agents.Agent, taskID *uuid.UUID,
-	action string, params json.RawMessage, binding string) gateVerdict {
+	action string, params json.RawMessage, binding, origin string) gateVerdict {
 
 	if binding == "" {
 		binding = paramBinding(params)
@@ -3881,7 +3973,7 @@ func (o *Orchestrator) approvalGate(ctx context.Context, agent agents.Agent, tas
 	if len(params) == 0 {
 		params = json.RawMessage(`{}`)
 	}
-	appr, err := o.Obs.CreateApproval(ctx, agent.OrgID, agent.ID, taskID, action, params)
+	appr, err := o.Obs.CreateApproval(ctx, agent.OrgID, agent.ID, taskID, action, origin, params)
 	if err != nil {
 		return gateVerdict{Error: err.Error()}
 	}

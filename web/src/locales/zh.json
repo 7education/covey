@@ -199,7 +199,8 @@
     "security": "安全",
     "auditor": "审计员",
     "controlling": "管理会计",
-    "platform_admin": "平台管理员"
+    "platform_admin": "平台管理员",
+    "member": "成员"
   },
   "onboarding": {
     "title": "第一步",
@@ -438,6 +439,8 @@
     "hireSelectedResult": "已录用 {{ok}} 个，未录用 {{failed}} 个",
     "selectApplication": "选择 {{name}}",
     "selectCancel": "取消",
+    "selectAllApplications": "全选",
+    "deselectAllApplications": "取消全选",
     "notReady": "未就绪：{{why}}"
   },
   "agent": {
@@ -940,7 +943,8 @@
       "subTrigger": "触发器",
       "subBehaviour": "行为",
       "subEgress": "互联网访问",
-      "subSecrets": "凭据"
+      "subSecrets": "凭据",
+      "subAccess": "访问权限"
     },
     "skills": {
       "desc": "这个智能体拥有的能力——自有的，加上从技能库链接过来的。每次运行前，正是这份清单被写入它的主目录；每一项之中，只有描述会长期留在上下文里。",
@@ -1990,6 +1994,8 @@
     "monitoringDesc": "所有智能体的每一次出站判定。成片的“拦截”说明允许清单里缺了条目——或者有智能体想去它不该去的地方。",
     "enforced": "强制生效（docker）——代理以默认拒绝的方式执行各智能体的允许清单。",
     "notEnforced": "强制未生效——条目会保存下来，等服务器带着 COVEY_SANDBOX_PROVIDER=docker 和 COVEY_EGRESS_ENFORCE=true 运行时才起作用。",
+    "runnerOff": "运行器“{{name}}”上没有任何强制：它的沙箱可以访问任何主机。请在其配置中开启 egress_enforce。",
+    "runnerSilent": "运行器“{{name}}”没有说明是否强制：这是旧版本。请将其更新到当前版本。",
     "openTitle": "本组织的出站流量",
     "openDesc": "开放后，代理会为本组织的所有智能体放行任何主机。它仍会记录每个连接，但不再检查允许列表。",
     "openIsOpen": "已开放 — 智能体可访问任何主机。",
@@ -2589,6 +2595,11 @@
       "statusDirect": "通知直接发往 Firebase,项目 {{project}}。",
       "statusDirectRelaying": "通知直接发往 Firebase,项目 {{project}},本安装也为其他安装中继。",
       "statusDirectMissing": "直接发送,但未配置可用的服务账号,因此不会发送任何内容。",
+      "statusRelaySelf": "中继 {{url}} 就是本安装自身：不会发出任何通知。请上传服务账号并选择“直接”，或填写另一个实例作为中继。",
+      "statusAcceptMissing": "本安装为其他安装转发，但没有可用于投递的服务账号。",
+      "modeAuto": "尚未选择模式，因此按本安装的条件决定：有服务账号则直接发送，否则通过中继。",
+      "accountInUse": "使用中：通知直接通过此账号发出。",
+      "accountUnused": "在选择“{{mode}}”期间不使用。",
       "mode": "通知的发送方式",
       "mode_direct": "直接",
       "mode_directDesc": "使用本安装在应用 Firebase 项目中的专属服务账号。",
@@ -3936,5 +3947,80 @@
     "chooseAgent": "选择智能体 …",
     "connect": "连接我的 Teams",
     "note": "智能体的 ACCESS.md 中还需要 `- system: teamsuser scope: read,write`。为 teamsuser:send_chat 设置护栏规则，可以要求每条消息都经你批准。"
+  },
+  "access": {
+    "title": "访问权限",
+    "yours": "你的权限：{{level}}",
+    "owner": "负责人：{{name}}",
+    "noOwner": "没有负责人：该智能体正在等待移交。",
+    "ownerNew": "移交给",
+    "ownerHandOn": "移交",
+    "ownerHint": "对方将获得该智能体的全部权限并收到通知。",
+    "ownerHintSelf": "对方将获得该智能体的全部权限并收到通知。之后你只保留授权给你的权限。",
+    "openModelNote": "该组织使用开放访问模型：每个人都能看到所有智能体。组织管理员切换到受限模型后，这些设置才会生效。",
+    "visibility": "可见范围",
+    "visibilityLevel": "该范围的级别",
+    "vis": {
+      "private": "仅负责人和授权对象",
+      "department": "所属部门",
+      "org": "整个组织"
+    },
+    "visHint": {
+      "private": "除负责人、主管和下方授权对象外，其他人都看不到。组织保留元数据：名称、状态、成本。",
+      "department": "智能体所属部门的成员和负责人，按所选级别。",
+      "org": "组织中的所有人，按所选级别。"
+    },
+    "level": {
+      "none": "无",
+      "meta": "元数据",
+      "view": "查看",
+      "work": "分配工作",
+      "own": "管理"
+    },
+    "grants": "授权",
+    "noGrants": "暂无授权。",
+    "department": "部门 {{name}}",
+    "remove": "移除",
+    "subjectKind": "授权对象类型",
+    "person": "个人",
+    "departmentKind": "部门",
+    "subject": "授权对象",
+    "choose": "选择…",
+    "grantLevel": "级别",
+    "add": "添加",
+    "save": "保存权限",
+    "discard": "放弃",
+    "metaTitle": "你只能看到该智能体的元数据",
+    "metaLead": "名称、状态、成本和紧急停止。它的工作、对话和文件只对有权限的人可见。",
+    "breakGlassReason": "打开原因",
+    "breakGlass": "为调查而打开",
+    "breakGlassHint": "以只读方式打开该智能体 24 小时。原因会记入审计日志，并通知负责人。",
+    "org": {
+      "title": "智能体访问权限",
+      "hint": "开放：每个人都能看到所有智能体，智能体负责人可以修改所有智能体。受限：每个智能体都有负责人、可见范围和授权；每个人只看到并使用被授予的内容。",
+      "model": {
+        "open": "模型：开放",
+        "scoped": "模型：受限"
+      },
+      "preview": "预览切换到受限模型",
+      "backToOpen": "切回开放",
+      "noLosses": "切换后没有人失去访问权限。",
+      "losses": "以下 {{count}} 项访问权限将收窄：",
+      "switch": "切换到受限模型",
+      "private": "私有智能体",
+      "privateWho": {
+        "nobody": "不允许",
+        "agent_owner": "智能体负责人和管理员",
+        "member": "所有成员"
+      },
+      "privateMax": "每人上限",
+      "privateBudget": "每人每月预算（美元）",
+      "privateBudgetHint": "私有智能体：预算按自然月覆盖一个人的全部私有智能体；0 表示不限。用完后暂停到下个月。",
+      "sharing": "将私有智能体开放给部门或所有人",
+      "sharingWho": {
+        "org_admin": "仅组织管理员",
+        "owner": "其负责人"
+      }
+    }
   }
 }

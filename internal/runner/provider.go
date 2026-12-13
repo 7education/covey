@@ -6,8 +6,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// Provider owns sandbox resources. The node owns protocol ordering and replies.
-type Provider interface {
+// sandboxProvider owns sandbox resources. The node owns protocol ordering and replies.
+type sandboxProvider interface {
 	Start(context.Context, StartSandbox) (string, []sandbox.ServiceRun, error)
 	Stop(context.Context, string) error
 	Running(context.Context) ([]RunningSandbox, error)
@@ -27,4 +27,11 @@ func (d *Docker) workDir() string { return d.DataDir }
 // just one volume and reaches the block store over the runner's pipe.
 type remoteHomes interface {
 	remoteHome(context.Context, *Node, Transport, string, homeRequest) error
+}
+
+type homeRequest struct {
+	Agent   uuid.UUID
+	Op      *HomeOp
+	Sync    *SyncHome
+	Restore *StartSandbox
 }

@@ -199,7 +199,8 @@
     "security": "Sicurezza",
     "auditor": "Revisore",
     "controlling": "Controllo di gestione",
-    "platform_admin": "Admin della piattaforma"
+    "platform_admin": "Admin della piattaforma",
+    "member": "Membro"
   },
   "onboarding": {
     "title": "Primi passi",
@@ -438,6 +439,8 @@
     "hireSelectedResult": "{{ok}} assunti, {{failed}} non assunti",
     "selectApplication": "Seleziona {{name}}",
     "selectCancel": "Annulla",
+    "selectAllApplications": "Seleziona tutto",
+    "deselectAllApplications": "Deseleziona tutto",
     "notReady": "non pronto: {{why}}"
   },
   "agent": {
@@ -940,7 +943,8 @@
       "subTrigger": "Attivatori",
       "subBehaviour": "Comportamento",
       "subEgress": "Accesso a internet",
-      "subSecrets": "Credenziali"
+      "subSecrets": "Credenziali",
+      "subAccess": "Accesso"
     },
     "skills": {
       "desc": "Le capacità di questo agente — le proprie più quelle collegate dalla libreria. Esattamente questo elenco viene scritto nella sua home prima di ogni esecuzione; di ogni voce resta stabilmente nel contesto solo la descrizione.",
@@ -1990,6 +1994,8 @@
     "monitoringDesc": "Ogni decisione di uscita di tutti gli agenti. Grappoli di «bloccata» indicano voci mancanti nell'elenco consentito — oppure un agente che tenta di andare dove non gli spetta.",
     "enforced": "Applicazione attiva (docker) — il proxy impone gli elenchi consentiti degli agenti in modo fail-closed.",
     "notEnforced": "Applicazione non attiva — le voci vengono salvate e avranno effetto quando il server girerà con COVEY_SANDBOX_PROVIDER=docker e COVEY_EGRESS_ENFORCE=true.",
+    "runnerOff": "Sul runner «{{name}}» non si applica nulla: le sue sandbox raggiungono qualsiasi host. Attiva egress_enforce nella sua configurazione.",
+    "runnerSilent": "Il runner «{{name}}» non dice se applica le regole: è una versione precedente. Aggiornalo alla versione attuale.",
     "openTitle": "Traffico in uscita di questa organizzazione",
     "openDesc": "Se aperto, il proxy lascia passare qualsiasi host per tutti gli agenti di questa organizzazione. Continua a registrare ogni connessione, ma non controlla più alcuna allowlist.",
     "openIsOpen": "Aperto — gli agenti raggiungono qualsiasi host.",
@@ -2589,6 +2595,11 @@
       "statusDirect": "Le notifiche vanno direttamente a Firebase, progetto {{project}}.",
       "statusDirectRelaying": "Le notifiche vanno direttamente a Firebase, progetto {{project}} — e questa installazione fa da relay per altre.",
       "statusDirectMissing": "Diretto, ma nessun account di servizio utilizzabile è configurato — non parte nulla.",
+      "statusRelaySelf": "Il relay {{url}} è questa installazione stessa: non esce nulla. Carica un account di servizio e scegli «Diretto», oppure indica un'altra istanza come relay.",
+      "statusAcceptMissing": "Questa installazione inoltra per altre, ma non ha un account di servizio per consegnare.",
+      "modeAuto": "Nessuna modalità scelta: segue ciò che ha questa installazione, diretto con un account di servizio, altrimenti tramite il relay.",
+      "accountInUse": "In uso: le notifiche partono direttamente con questo account.",
+      "accountUnused": "Non in uso finché è scelto «{{mode}}».",
       "mode": "Come vengono inviate le notifiche",
       "mode_direct": "Direttamente",
       "mode_directDesc": "Con un account di servizio proprio di questa installazione nel progetto Firebase dell'app.",
@@ -3936,5 +3947,80 @@
     "chooseAgent": "Scegli un agente …",
     "connect": "Collega il mio Teams",
     "note": "L'agente ha bisogno anche di `- system: teamsuser scope: read,write` nel suo ACCESS.md. Una regola su teamsuser:send_chat può richiedere la tua approvazione per ogni messaggio."
+  },
+  "access": {
+    "title": "Accesso",
+    "yours": "Il tuo accesso: {{level}}",
+    "owner": "Proprietario: {{name}}",
+    "noOwner": "Nessun proprietario: l'agente aspetta di essere passato a qualcuno.",
+    "ownerNew": "Passa a",
+    "ownerHandOn": "Passa",
+    "ownerHint": "La persona riceve tutti i diritti sull'agente e una notifica.",
+    "ownerHintSelf": "La persona riceve tutti i diritti sull'agente e una notifica. Dopo mantieni solo ciò che ti danno le autorizzazioni.",
+    "openModelNote": "Questa organizzazione usa il modello di accesso aperto: tutti vedono tutti gli agenti. Queste impostazioni valgono quando un admin passa al modello ristretto.",
+    "visibility": "Visibile a",
+    "visibilityLevel": "Livello per questa cerchia",
+    "vis": {
+      "private": "Solo proprietario e autorizzazioni",
+      "department": "Il suo reparto",
+      "org": "Tutta l'organizzazione"
+    },
+    "visHint": {
+      "private": "Nessuno oltre al proprietario, al supervisore e alle autorizzazioni qui sotto. L'organizzazione conserva i metadati: nome, stato, costo.",
+      "department": "Membri e responsabili del reparto dell'agente, al livello scelto.",
+      "org": "Tutti nell'organizzazione, al livello scelto."
+    },
+    "level": {
+      "none": "nessuno",
+      "meta": "metadati",
+      "view": "vedere",
+      "work": "assegnare lavoro",
+      "own": "gestire"
+    },
+    "grants": "Autorizzazioni",
+    "noGrants": "Ancora nessuna autorizzazione.",
+    "department": "Reparto {{name}}",
+    "remove": "Rimuovi",
+    "subjectKind": "Autorizza",
+    "person": "Persona",
+    "departmentKind": "Reparto",
+    "subject": "Chi",
+    "choose": "Scegli…",
+    "grantLevel": "Livello",
+    "add": "Aggiungi",
+    "save": "Salva accesso",
+    "discard": "Annulla",
+    "metaTitle": "Vedi solo i metadati di questo agente",
+    "metaLead": "Nome, stato, costo e l'arresto d'emergenza. Il suo lavoro, le conversazioni e i file restano a chi ha accesso.",
+    "breakGlassReason": "Motivo dell'apertura",
+    "breakGlass": "Apri per un'indagine",
+    "breakGlassHint": "Apre l'agente in sola lettura per 24 ore. Il motivo è registrato nel registro di audit e il proprietario viene avvisato.",
+    "org": {
+      "title": "Accesso agli agenti",
+      "hint": "Aperto: tutti vedono tutti gli agenti e i proprietari di agenti li modificano tutti. Ristretto: ogni agente ha un proprietario, una visibilità e autorizzazioni; ognuno vede e usa ciò che gli è concesso.",
+      "model": {
+        "open": "Modello: aperto",
+        "scoped": "Modello: ristretto"
+      },
+      "preview": "Anteprima del passaggio al modello ristretto",
+      "backToOpen": "Torna ad aperto",
+      "noLosses": "Nessuno perde accesso con il passaggio.",
+      "losses": "Questi {{count}} accessi si restringono:",
+      "switch": "Passa al modello ristretto",
+      "private": "Agenti privati",
+      "privateWho": {
+        "nobody": "Nessuno",
+        "agent_owner": "Proprietari di agenti e admin",
+        "member": "Ogni membro"
+      },
+      "privateMax": "Per persona",
+      "privateBudget": "Budget mensile per persona (USD)",
+      "privateBudgetHint": "Agenti privati: il budget copre insieme tutti gli agenti privati di una persona, per mese solare; 0 significa nessun limite. Esaurito, restano in pausa fino al mese successivo.",
+      "sharing": "Aprire un agente privato a un reparto o a tutti",
+      "sharingWho": {
+        "org_admin": "Solo admin",
+        "owner": "Il suo proprietario"
+      }
+    }
   }
 }
