@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,12 +19,12 @@ func init() {
 	enableKubernetes = startKubernetes
 }
 
-func startKubernetes(node *runner.Node, cfg config, log *slog.Logger) (func(), error) {
+func startKubernetes(ctx context.Context, node *runner.Node, cfg config, log *slog.Logger) (func(), error) {
 
 	if cfg.Egress.Disabled || cfg.Egress.mode() != "proxy" || cfg.Egress.ListenAddr != ":8495" || len(cfg.Images) == 0 {
 		return nil, fmt.Errorf("Kubernetes requires enforced proxy :8495 and an image allowlist")
 	}
-	if err := runner.NewKubernetesNode(node, os.Getenv("COVEY_HELPER_IMAGE")); err != nil {
+	if err := runner.NewKubernetesNode(ctx, node, os.Getenv("COVEY_HELPER_IMAGE")); err != nil {
 		return nil, err
 	}
 	mux := http.NewServeMux()

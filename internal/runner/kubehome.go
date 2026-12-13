@@ -136,7 +136,9 @@ func serveHome(ctx context.Context, p *homePipe, q homeRequest, dir string) erro
 		if !n.restoreHome(ctx, p, "", *q.Restore) {
 			return errors.New("restore failed")
 		}
-		homestore.MarkInUse(home)
+		if homestore.InUseSince(home).IsZero() {
+			homestore.MarkInUse(home)
+		}
 		if err := os.WriteFile("/stage/ready", nil, 0600); err != nil {
 			return err
 		}
@@ -235,6 +237,11 @@ func (k *Kubernetes) exchange(ctx context.Context, n *Node, t Transport, id stri
 	recv, out := io.Pipe()
 	defer send.Close()
 	defer recv.Close()
+	stop := context.AfterFunc(ctx, func() {
+		recv.CloseWithError(ctx.Err())
+		send.CloseWithError(ctx.Err())
+	})
+	defer stop()
 	go func() {
 		err := k.exec(ctx, pod, container, "home", in, out)
 		in.CloseWithError(err)
@@ -247,6 +254,7 @@ func exchangeHome(ctx context.Context, n *Node, t Transport, id string, q homeRe
 	if e := enc.Encode(q); e != nil {
 		return e
 	}
+	var synced *Message
 	var flow *stream
 	if q.Op != nil {
 		flow = n.openStream(id, q.Op.Window)
@@ -286,9 +294,18 @@ func exchangeHome(ctx context.Context, n *Node, t Transport, id string, q homeRe
 				if r.AgentID != q.Agent {
 					return errors.New("wrong home")
 				}
-				if q.Restore != nil {
-					m.ID = ""
+				if q.Sync != nil {
+					// Commit the reply only once the helper has finished the exchange.
+					if synced != nil {
+						return errors.New("duplicate sync reply")
+					}
+					synced = &m
+					continue
 				}
+				if q.Restore == nil {
+					return errors.ErrUnsupported
+				}
+				m.ID = ""
 				if e = n.send(ctx, t, m); e != nil {
 					n.keep(m)
 				}
@@ -303,6 +320,14 @@ func exchangeHome(ctx context.Context, n *Node, t Transport, id string, q homeRe
 			continue
 		}
 		if f.Method == "done" {
+			if q.Sync != nil {
+				if synced == nil {
+					return errors.New("missing sync reply")
+				}
+				if err := n.send(ctx, t, *synced); err != nil {
+					n.keep(*synced)
+				}
+			}
 			return nil
 		}
 		if q.Op != nil || n.Blobs == nil {

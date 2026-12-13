@@ -66,7 +66,8 @@ type Node struct {
 	watchers sync.WaitGroup
 	// turn holds, per agent, the end of the line: the channel the message
 	// currently being worked on closes when it is done. See inOrder.
-	turn map[uuid.UUID]chan struct{}
+	turn          map[uuid.UUID]chan struct{}
+	homeTransfers map[uuid.UUID]map[*context.CancelFunc]struct{}
 	// streams are the chunked answers under way, by correlation id, for the
 	// credits that let them continue (see pump).
 	streams map[string]*stream
@@ -179,7 +180,7 @@ func (n *Node) Run(ctx context.Context, t Transport) error {
 		Running:  n.runningAgents(),
 
 		MaxSandboxes: n.MaxSandboxes,
-		Egress:       n.Docker.EgressMode(),
+		Egress:       n.egressMode(),
 	})
 	if err != nil {
 		return err
@@ -286,6 +287,7 @@ func (n *Node) handle(ctx context.Context, t Transport, msg Message) {
 			n.reply(ctx, t, msg.ID, TypeSandboxFailed, SandboxResult{Err: err.Error()})
 			return
 		}
+		n.cancelTransfers(spec.AgentID)
 		n.inOrder(spec.AgentID, func() { n.start(ctx, t, msg.ID, spec) })
 	case TypeStopSandbox:
 		spec, err := decode[StopSandbox](msg)
@@ -293,6 +295,7 @@ func (n *Node) handle(ctx context.Context, t Transport, msg Message) {
 			n.reply(ctx, t, msg.ID, TypeSandboxStopped, SandboxResult{Err: err.Error()})
 			return
 		}
+		n.cancelTransfers(spec.AgentID)
 		n.inOrder(spec.AgentID, func() { n.stop(ctx, t, msg.ID, spec.AgentID) })
 	case TypeSyncHome:
 		req, err := decode[SyncHome](msg)
@@ -300,6 +303,7 @@ func (n *Node) handle(ctx context.Context, t Transport, msg Message) {
 			n.reply(ctx, t, msg.ID, TypeHomeSynced, HomeSynced{Err: err.Error()})
 			return
 		}
+		n.cancelTransfers(req.AgentID)
 		n.inOrder(req.AgentID, func() { n.sync(ctx, t, msg.ID, req) })
 	case TypeHomeOp:
 		op, err := decode[HomeOp](msg)
@@ -307,10 +311,10 @@ func (n *Node) handle(ctx context.Context, t Transport, msg Message) {
 			n.reply(ctx, t, msg.ID, TypeHomeResult, HomeResult{Err: err.Error()})
 			return
 		}
-		// In its own goroutine: a download of a few gigabytes must not stop the
-		// runner from starting a sandbox in the meantime.
+		// A remote helper shares the single-writer claim. Queue file operations
+		// in order but let lifecycle requests preempt long transfers.
 		if _, ok := n.provider.(remoteHomes); ok {
-			n.inOrder(op.AgentID, func() { n.homeOp(context.WithoutCancel(ctx), t, msg.ID, op) })
+			n.queueHome(ctx, t, msg.ID, op)
 		} else {
 			go n.homeOp(context.WithoutCancel(ctx), t, msg.ID, op)
 		}
@@ -477,6 +481,39 @@ func (n *Node) runningAgents() []uuid.UUID {
 	return out
 }
 
+func (n *Node) queueHome(parent context.Context, t Transport, id string, op HomeOp) {
+	ctx, cancel := context.WithCancel(parent)
+	n.mu.Lock()
+	if n.homeTransfers == nil {
+		n.homeTransfers = make(map[uuid.UUID]map[*context.CancelFunc]struct{})
+	}
+	pending := n.homeTransfers[op.AgentID]
+	if pending == nil {
+		pending = make(map[*context.CancelFunc]struct{})
+		n.homeTransfers[op.AgentID] = pending
+	}
+	pending[&cancel] = struct{}{}
+	n.mu.Unlock()
+	n.inOrder(op.AgentID, func() {
+		defer cancel()
+		n.homeOp(ctx, t, id, op)
+		n.mu.Lock()
+		delete(pending, &cancel)
+		if len(pending) == 0 {
+			delete(n.homeTransfers, op.AgentID)
+		}
+		n.mu.Unlock()
+	})
+}
+
+func (n *Node) cancelTransfers(agent uuid.UUID) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for cancel := range n.homeTransfers[agent] {
+		(*cancel)()
+	}
+}
+
 // inOrder runs the work of a message beside the read loop, but keeps the
 // messages of ONE agent in the order they arrived.
 //
@@ -496,8 +533,7 @@ func (n *Node) runningAgents() []uuid.UUID {
 // next — the handover is arranged here in the read loop, which is what makes
 // the order the arrival order.
 //
-// Not for home_op: that is the file browser, and browsing an agent's home has
-// no business waiting an hour for its sandbox to start.
+// Local home operations can run independently. Remote ones share the claim.
 func (n *Node) inOrder(agentID uuid.UUID, work func()) {
 	n.mu.Lock()
 	prev := n.turn[agentID]
@@ -889,8 +925,11 @@ func (n *Node) addServices(ctx context.Context, t Transport, id string, req AddS
 		})
 		return
 	}
-	for _, image := range sandbox.ServiceImages(req.Services) {
-		n.ensureImage(ctx, t, req.AgentID, image)
+	// Remote service aliases are resolved to approved digests by the provider.
+	if _, remote := n.provider.(remoteHomes); !remote {
+		for _, image := range sandbox.ServiceImages(req.Services) {
+			n.ensureImage(ctx, t, req.AgentID, image)
+		}
 	}
 	started, err := n.provider.AddServices(ctx, req.AgentID, proc.container, req.Services)
 	if err != nil {
@@ -1360,4 +1399,11 @@ func (n *Node) restoreHome(ctx context.Context, t Transport, id string, spec Sta
 		}
 	}
 	return true
+}
+
+func (n *Node) egressMode() string {
+	if _, remote := n.provider.(remoteHomes); remote {
+		return EgressProxy
+	}
+	return n.Docker.EgressMode()
 }

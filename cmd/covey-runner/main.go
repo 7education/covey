@@ -39,7 +39,7 @@ import (
 const defaultConfigPath = "/etc/covey-runner/config.toml"
 
 // Only the optional runner build registers the Kubernetes provider and helper commands.
-var enableKubernetes func(*runner.Node, config, *slog.Logger) (func(), error)
+var enableKubernetes func(context.Context, *runner.Node, config, *slog.Logger) (func(), error)
 var helper func(context.Context, string) error
 
 func main() {
@@ -214,6 +214,16 @@ func verifyConnection(ctx context.Context, cfg config) error {
 }
 
 func runRun(ctx context.Context, args []string, log *slog.Logger) error {
+	provider := os.Getenv("COVEY_RUNNER_PROVIDER")
+	switch provider {
+	case "", "docker":
+	case "kubernetes":
+		if enableKubernetes == nil {
+			return errors.New("Kubernetes requires covey-runner built with -tags kubernetes")
+		}
+	default:
+		return fmt.Errorf("unknown runner provider %q", provider)
+	}
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	configPath := fs.String("config", defaultConfigPath, "the configuration written by register")
 	if err := fs.Parse(args); err != nil {
@@ -277,19 +287,12 @@ func runRun(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 	node := runner.NewNode(me.RunnerID, me.OrgID, docker, log)
 	node.Images = cfg.Images
-	switch os.Getenv("COVEY_RUNNER_PROVIDER") {
-	case "", "docker":
-	case "kubernetes":
-		if enableKubernetes == nil {
-			return errors.New("Kubernetes requires covey-runner built with -tags kubernetes")
-		}
-		closeMetrics, err := enableKubernetes(node, cfg, log)
+	if provider == "kubernetes" {
+		closeMetrics, err := enableKubernetes(ctx, node, cfg, log)
 		if err != nil {
 			return err
 		}
 		defer closeMetrics()
-	default:
-		return fmt.Errorf("unknown runner provider")
 	}
 	node.Tags = cfg.Tags
 	node.MaxSandboxes = cfg.MaxSandboxes
