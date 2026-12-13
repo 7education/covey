@@ -2,6 +2,7 @@ name: Covey runner tests
 on:
   pull_request:
     paths:
+      - examples/kubernetes/**
       - internal/runner/**
       - internal/egress/**
       - internal/db/**
@@ -27,6 +28,7 @@ jobs:
         options: --health-cmd "pg_isready -U covey" --health-interval 5s --health-timeout 3s --health-retries 20
     steps:
       - uses: actions/checkout@v4
+      - run: python3 -B examples/kubernetes/test_render.py
       - uses: actions/setup-go@v6
         with:
           go-version: '1.27'
