@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	v1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -175,6 +176,12 @@ func (s slowTransfer) remoteHome(ctx context.Context, _ *Node, _ Transport, _ st
 	return ctx.Err()
 }
 func TestKubeTransferYieldsToLifecycle(t *testing.T) {
+	for _, operation := range []string{TypeStopSandbox, TypeAddServices} {
+		t.Run(operation, func(t *testing.T) { testTransferPreemption(t, operation) })
+	}
+}
+
+func testTransferPreemption(t *testing.T, operation string) {
 	k, _ := kubeFixture()
 	transfer := slowTransfer{started: make(chan struct{})}
 	k.node.provider = transfer
@@ -186,13 +193,50 @@ func TestKubeTransferYieldsToLifecycle(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("transfer never started")
 	}
-	stop, _ := encode(TypeStopSandbox, "stop", StopSandbox{AgentID: id})
-	k.node.handle(t.Context(), &recordingLink{}, stop)
+	var request any = StopSandbox{AgentID: id}
+	if operation == TypeAddServices {
+		request = AddServices{AgentID: id}
+	}
+	next, _ := encode(operation, "next", request)
+	k.node.handle(t.Context(), &recordingLink{}, next)
 	done := make(chan struct{})
 	k.node.inOrder(id, func() { close(done) })
 	select {
 	case <-done:
 	case <-time.After(time.Second):
-		t.Fatal("stop blocked by transfer")
+		t.Fatal("lifecycle request blocked by transfer")
+	}
+}
+
+func TestKubeWaitOnlyForOwnMissingEnvSecret(t *testing.T) {
+	k, client := kubeFixture()
+	p, err := k.createWithEnv(t.Context(), k.sandboxPod(StartSandbox{AgentID: uuid.New()}, nil, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := p.Spec.Containers[1].Env[0].ValueFrom.SecretKeyRef.Name
+	missing := "secret \"" + secret + "\" not found"
+	if !waitingForEnvSecret(p, "agent", missing) || waitingForEnvSecret(p, "home", missing) {
+		t.Fatal("retry must be scoped to the referencing container")
+	}
+	for _, msg := range []string{
+		"couldn't find key c1-0 in Secret covey-sandboxes/" + secret,
+		"secret \"other-env-123\" not found", "secret \"" + p.Name + "-env-old\" not found",
+		missing + " (unexpected)", "permission denied for " + secret,
+	} {
+		if waitingForEnvSecret(p, "agent", msg) {
+			t.Errorf("unexpected retry for %q", msg)
+		}
+	}
+	p.Status.ContainerStatuses = []v1.ContainerStatus{{Name: "agent", State: v1.ContainerState{Waiting: &v1.ContainerStateWaiting{
+		Reason: "CreateContainerConfigError", Message: "couldn't find key c1-0 in Secret covey-sandboxes/" + secret,
+	}}}}
+	if _, err := client.CoreV1().Pods(k.ns).UpdateStatus(t.Context(), p, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if _, err := k.await(ctx, p, "agent"); err == nil || err.Error() != "CreateContainerConfigError" {
+		t.Fatalf("key mismatch did not fail promptly: %v", err)
 	}
 }

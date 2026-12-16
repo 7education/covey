@@ -11,7 +11,7 @@ go build -tags kubernetes -o covey-runner-kubernetes ./cmd/covey-runner
 go test -tags kubernetes ./internal/runner ./cmd/covey-runner
 ```
 
-The [deployment example](https://github.com/benjaminLedel/covey/pull/823)
+The [deployment example](../../../examples/kubernetes/README.md)
 includes manifests for admission, networking, DNS and the runner.
 
 ## Prepare the cluster
@@ -108,9 +108,16 @@ To disable local execution set `COVEY_BUILTIN_RUNNER=off` on the control plane.
 
 The Kubernetes proxy checks the resolved address on each dial as well as
 the organisation's hostname allowlist. It accepts only configured public
-addresses on ports 80 and 443. Keep private, cluster, metadata and API
-addresses out of this list. Use a public HTTPS control endpoint. Coordinate
-DNS/IP rotation with the network policies and restart the runner after changes.
+addresses on ports 80 and 443. The example network policy opens only TCP 443
+to the control plane. Use a public HTTPS control endpoint on 443. Private
+destinations and alternative HTTPS ports such as 8443 are unsupported.
+The proxy rejects shared CGNAT addresses and the well-known NAT64 prefix.
+Keep cluster, metadata and API addresses out of the list.
+
+IP pins are static. A hostname on the allowlist stops working when a CDN or
+load balancer rotates to an unlisted IP. Before rotation, approve the new
+addresses in both the network policy and `COVEY_PROXY_DESTINATION_IPS`,
+restart the runner, verify connectivity and then retire the old addresses.
 The runner's own Kubernetes client has separate access to the API.
 
 ## Storage and file transfers
@@ -122,8 +129,8 @@ retain the old volume for rollback and provision a replacement after fencing.
 Keep the runner and agent identities. Verify the restored files before
 retiring the old volume. Changing the requested size only affects new claims.
 
-File operations on a remote home share the writer queue. A start, stop
-or snapshot request cancels pending transfers for the same agent. Wait
+File operations on a remote home share the writer queue. A start, stop,
+service addition or snapshot request cancels pending transfers for the same agent. Wait
 for helper cleanup and retry interrupted transfers after the transition.
 
 ## Check before use

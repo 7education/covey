@@ -450,6 +450,27 @@ func statusOf(p *v1.Pod, name string) v1.ContainerStatus {
 	}
 	return v1.ContainerStatus{}
 }
+
+// The kubelet can observe the Pod before createWithEnv has created its
+// Secret. Retry only that exact lookup, never a missing key or another Secret.
+func waitingForEnvSecret(p *v1.Pod, container, message string) bool {
+	for _, c := range p.Spec.Containers {
+		if c.Name != container {
+			continue
+		}
+		for _, env := range c.Env {
+			if env.ValueFrom == nil || env.ValueFrom.SecretKeyRef == nil {
+				continue
+			}
+			name := env.ValueFrom.SecretKeyRef.Name
+			if strings.HasPrefix(name, p.Name+"-env-") && message == fmt.Sprintf("secret %q not found", name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (k *Kubernetes) await(ctx context.Context, p *v1.Pod, name string) (v1.ContainerStatus, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
@@ -468,7 +489,7 @@ func (k *Kubernetes) await(ctx context.Context, p *v1.Pod, name string) (v1.Cont
 		if name == "agent" && statusOf(current, "prepare").State.Terminated != nil && statusOf(current, "prepare").State.Terminated.ExitCode != 0 {
 			return st, errors.New("initialization failed")
 		}
-		if w := st.State.Waiting; w != nil && (w.Reason == "ImagePullBackOff" || w.Reason == "InvalidImageName" || (w.Reason == "CreateContainerConfigError" && !strings.Contains(w.Message, "-env-"))) {
+		if w := st.State.Waiting; w != nil && (w.Reason == "ImagePullBackOff" || w.Reason == "InvalidImageName" || (w.Reason == "CreateContainerConfigError" && !waitingForEnvSecret(current, name, w.Message))) {
 			return st, errors.New(w.Reason)
 		}
 		select {

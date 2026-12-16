@@ -148,11 +148,13 @@ func New(resolver Resolver, log *slog.Logger) *Proxy {
 // proxy. Check the actual dial address after DNS for HTTP and CONNECT.
 // The runner's authenticated Kubernetes client uses a separate transport.
 func NewRestricted(resolver Resolver, log *slog.Logger, destinations string) (*Proxy, error) {
+	shared := netip.MustParsePrefix("100.64.0.0/10")
+	nat64 := netip.MustParsePrefix("64:ff9b::/96")
 	ips := make(map[netip.Addr]bool)
 	for _, raw := range strings.Split(destinations, ",") {
 		ip, err := netip.ParseAddr(strings.TrimSpace(raw))
 		ip = ip.Unmap()
-		if err != nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.Zone() != "" {
+		if err != nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || shared.Contains(ip) || nat64.Contains(ip) || ip.Zone() != "" {
 			return nil, errors.New("expected a list of public proxy destination IPs")
 		}
 		ips[ip] = true
