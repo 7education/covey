@@ -31,3 +31,33 @@ func TestRestrictedDestinations(t *testing.T) {
 		}
 	}
 }
+
+func TestGatewayOnly(t *testing.T) {
+	for _, bad := range []string{"", "127.0.0.1", "*.example.org", "example.org:443", "localhost", "control..org", "a/b.org"} {
+		if _, err := NewGatewayRestricted(nil, nil, "", bad); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+	if _, err := NewGatewayRestricted(nil, nil, "10.96.0.1", "control.example.org"); err == nil {
+		t.Fatal("accepted private pin")
+	}
+	p, err := NewGatewayRestricted(nil, nil, "", "control.example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, addr := range []string{"control.example.org:6443", "control.example.org:80", "control.example.org:8443", "other.example.org:443", "127.0.0.1:8443", "control.example.org.evil:443"} {
+		d, dst := p.connectTarget(addr)
+		if d != p.dialer || dst != addr {
+			t.Errorf("unexpected forwarding %q", addr)
+		}
+	}
+	d, dst := p.connectTarget("CONTROL.example.org:443")
+	if d == p.dialer || dst != "127.0.0.1:8443" {
+		t.Fatal("wrong gateway")
+	}
+	for _, addr := range []string{"192.0.2.10:443", "127.0.0.1:8443", "10.96.0.1:443"} {
+		if !errors.Is(p.dialer.Control("tcp", addr, nil), netguard.ErrRefused) {
+			t.Fatalf("unrestricted public transport %s", addr)
+		}
+	}
+}
