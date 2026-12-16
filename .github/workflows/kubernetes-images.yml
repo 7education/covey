@@ -41,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [dev, dev-php, dev-php84, dev-flutter, dev-web]
+        profile: [dev, dev-php, dev-php84, dev-flutter, dev-go, dev-web]
     steps:
       - uses: actions/checkout@v4
       - uses: docker/login-action@v3
