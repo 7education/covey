@@ -327,6 +327,7 @@ func (n *Node) handle(ctx context.Context, t Transport, msg Message) {
 		// In order with the starts and stops of the same agent: bringing a
 		// service up while its sandbox is being torn down would leave a
 		// container that belongs to nothing.
+		n.cancelTransfers(req.AgentID)
 		n.inOrder(req.AgentID, func() { n.addServices(ctx, t, msg.ID, req) })
 	case TypeStreamCredit:
 		credit, err := decode[StreamCredit](msg)

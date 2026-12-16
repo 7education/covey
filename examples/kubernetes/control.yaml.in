@@ -18,7 +18,7 @@ metadata:
   namespace: covey
   name: covey-data
 spec:
-  storageClassName: ${STORAGE_CLASS}
+  storageClassName: "${STORAGE_CLASS}"
   accessModes: [ReadWriteOncePod]
   resources: {requests: {storage: 16Gi}}
 ---
@@ -105,15 +105,19 @@ spec:
   policyTypes: [Ingress, Egress]
   ingress:
   - from:
-    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ${INGRESS_NAMESPACE}}}
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: "${INGRESS_NAMESPACE}"}}
+      podSelector: {matchLabels: {app.kubernetes.io/name: "${INGRESS_APP}"}}
     ports: [{protocol: TCP, port: 8494}]
   egress:
   - to:
     - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
       podSelector: {matchLabels: {k8s-app: kube-dns}}
+${NODELOCAL_PEER}
     ports:
     - {protocol: UDP, port: 53}
     - {protocol: TCP, port: 53}
   - to:
     - ipBlock: {cidr: ${DATABASE_IP}/32}
     ports: [{protocol: TCP, port: 5432}]
+
+${CONTROL_RULES}
