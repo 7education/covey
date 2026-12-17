@@ -148,7 +148,15 @@ func wireEgress(ctx context.Context, docker *runner.Docker, cfg config, inContai
 	proxy := egress.New(resolver, log)
 	if os.Getenv("COVEY_RUNNER_PROVIDER") == "kubernetes" {
 		var err error
-		proxy, err = egress.NewRestricted(resolver, log, os.Getenv("COVEY_PROXY_DESTINATION_IPS"))
+		pins := os.Getenv("COVEY_PROXY_DESTINATION_IPS")
+		if gateway := os.Getenv("COVEY_CONTROL_GATEWAY_HOST"); gateway != "" {
+			if cfg.URL != "https://"+gateway+":8443" {
+				return nil, fmt.Errorf("COVEY_CONTROL_GATEWAY_HOST must match the HTTPS runner URL on port 8443")
+			}
+			proxy, err = egress.NewGatewayRestricted(resolver, log, pins, gateway)
+		} else {
+			proxy, err = egress.NewRestricted(resolver, log, pins)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("COVEY_PROXY_DESTINATION_IPS: %w", err)
 		}

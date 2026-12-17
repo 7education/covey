@@ -150,3 +150,19 @@ the daemon runs.
 Check `/metrics` for active sandboxes, startup duration, failed starts and
 snapshot failures. Image warming confirms one scheduled Pod only. Roll out
 runner upgrades by replacing its image. Keep the registered identity stable.
+
+### Optional control gateway in the runner Pod
+
+When the public control host shares an API address, set
+`COVEY_CONTROL_GATEWAY_HOST` to the bare lowercase control hostname and use
+`https://<hostname>:8443` as the registered runner URL. In the runner Pod
+only, resolve that hostname to 127.0.0.1. Run a dedicated reverse proxy there
+on 8443 with a trusted certificate for that hostname and a single fixed control
+upstream. Require matching Host and SNI and preserve WebSocket upgrades.
+Never mount the runner token or Kubernetes token into the gateway.
+
+Agent authentication and the hostname allowlist still apply. Only an exact
+CONNECT for that hostname on 443 goes to the loopback listener. Public
+destination pins are independent and may be empty in this mode. Leave the
+shared API address out of the pins. Without the gateway setting Kubernetes
+still requires public pins. Docker behavior is unchanged.

@@ -129,12 +129,13 @@ const refusedMessage = "egress denied (destination address refused: loopback, li
 
 // Proxy is an HTTP/HTTPS forward proxy with a per-agent allowlist.
 type Proxy struct {
-	resolve   Resolver
-	dialer    *net.Dialer
-	transport *http.Transport
-	log       *slog.Logger
-	ln        net.Listener
-	srv       *http.Server
+	controlAuthority string
+	resolve          Resolver
+	dialer           *net.Dialer
+	transport        *http.Transport
+	log              *slog.Logger
+	ln               net.Listener
+	srv              *http.Server
 }
 
 func New(resolver Resolver, log *slog.Logger) *Proxy {
@@ -148,10 +149,48 @@ func New(resolver Resolver, log *slog.Logger) *Proxy {
 // proxy. Check the actual dial address after DNS for HTTP and CONNECT.
 // The runner's authenticated Kubernetes client uses a separate transport.
 func NewRestricted(resolver Resolver, log *slog.Logger, destinations string) (*Proxy, error) {
+	return restricted(resolver, log, destinations, "")
+}
+
+// NewGatewayRestricted permits a single TLS CONNECT authority to reach the
+// colocated reverse proxy. The operator cannot supply a private dial target.
+// With no public pins the sidecar is the only reachable destination.
+func NewGatewayRestricted(resolver Resolver, log *slog.Logger, destinations, hostname string) (*Proxy, error) {
+	if !validGatewayHost(hostname) {
+		return nil, errors.New("expected the public control DNS name without a port")
+	}
+	return restricted(resolver, log, destinations, hostname+":443")
+}
+
+func validGatewayHost(host string) bool {
+	if len(host) > 253 || !strings.Contains(host, ".") {
+		return false
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, ch := range label {
+			if !(ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || ch == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func restricted(resolver Resolver, log *slog.Logger, destinations, authority string) (*Proxy, error) {
 	shared := netip.MustParsePrefix("100.64.0.0/10")
 	nat64 := netip.MustParsePrefix("64:ff9b::/96")
 	ips := make(map[netip.Addr]bool)
-	for _, raw := range strings.Split(destinations, ",") {
+	pins := strings.Split(destinations, ",")
+	if authority != "" && destinations == "" {
+		pins = nil
+	}
+	for _, raw := range pins {
 		ip, err := netip.ParseAddr(strings.TrimSpace(raw))
 		ip = ip.Unmap()
 		if err != nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || shared.Contains(ip) || nat64.Contains(ip) || ip.Zone() != "" {
@@ -160,6 +199,7 @@ func NewRestricted(resolver Resolver, log *slog.Logger, destinations string) (*P
 		ips[ip] = true
 	}
 	p := New(resolver, log)
+	p.controlAuthority = authority
 	p.dialer = &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second, Control: func(network, address string, conn syscall.RawConn) error {
 		dst, err := netip.ParseAddrPort(address)
 		if err != nil || !ips[dst.Addr().Unmap()] || (dst.Port() != 443 && dst.Port() != 80) {
@@ -222,6 +262,13 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 	p.handleHTTP(w, r)
 }
 
+func (p *Proxy) connectTarget(host string) (*net.Dialer, string) {
+	if p.controlAuthority != "" && strings.EqualFold(host, p.controlAuthority) {
+		return &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}, "127.0.0.1:8443"
+	}
+	return p.dialer, host
+}
+
 func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 	allow, agent, ok := p.authorize(r)
 	if !ok {
@@ -235,7 +282,8 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "egress denied (not on allowlist)", http.StatusForbidden)
 		return
 	}
-	dstConn, err := p.dialer.DialContext(r.Context(), "tcp", host)
+	dialer, target := p.connectTarget(host)
+	dstConn, err := dialer.DialContext(r.Context(), "tcp", target)
 	if err != nil {
 		p.resolve.Log(agent, host, "CONNECT", false)
 		if errors.Is(err, netguard.ErrRefused) {
