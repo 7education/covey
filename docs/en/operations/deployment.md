@@ -524,3 +524,27 @@ The setup is deliberately lean. For real operation, additionally (cf.
   the end back, so only an *unused* session runs out. Installations on shared
   machines can shorten it (`COVEY_SESSION_TTL=8h`); what protects an unattended
   browser is still the screen lock, not the hour count.
+
+## Optional instance policy for organisation SSO
+
+Set `COVEY_SSO_LOGIN_POLICY` on the server to a JSON object to confine
+organisation OIDC sign-in to one issuer and client. For example,
+
+```json
+{"issuer":"https://id.example.org","client_id":"workspace","domains":["example.org"],"groups":["/workspace/users"],"local_only":["support@example.org"]}
+```
+
+A nonempty policy requires an HTTPS issuer, client ID, exact lowercase
+domains and groups. Invalid configuration stops startup. The signed ID
+token must include an email, a boolean `email_verified` set to true and
+a `groups` array containing at least one exact match. Configure the IdP
+to supply these claims in the ID token. Membership does not assign a role.
+The organisation still has to verify ownership of the email domain.
+
+With this policy active, system administrators and local-only addresses
+cannot sign in via organisation SSO. Linked accounts must keep their email.
+Use a tested local system administrator for recovery. A local-only entry
+does not override an organisation password restriction. Test the policy
+before requiring SSO. Checks occur at sign-in and do not revoke sessions
+or govern passwords or API tokens. Empty or unset leaves default behaviour
+unchanged.
