@@ -44,6 +44,9 @@ func random() (string, error) {
 }
 
 func (s *Service) oauth(ctx context.Context, cfg Config, redirectURI string) (*oidc.Provider, oauth2.Config, error) {
+	if err := s.LoginPolicy.provider(cfg); err != nil {
+		return nil, oauth2.Config{}, err
+	}
 	p, err := oidc.NewProvider(s.ctx(ctx), cfg.Issuer)
 	if err != nil {
 		return nil, oauth2.Config{}, fmt.Errorf("sso: the provider cannot be reached: %w", err)
@@ -121,11 +124,12 @@ type Result struct {
 }
 
 type claims struct {
-	Email             string `json:"email"`
-	EmailVerified     *bool  `json:"email_verified"`
-	PreferredUsername string `json:"preferred_username"`
-	UPN               string `json:"upn"`
-	Name              string `json:"name"`
+	Groups            json.RawMessage `json:"groups"`
+	Email             string          `json:"email"`
+	EmailVerified     *bool           `json:"email_verified"`
+	PreferredUsername string          `json:"preferred_username"`
+	UPN               string          `json:"upn"`
+	Name              string          `json:"name"`
 }
 
 func (c claims) address() string {
@@ -199,6 +203,9 @@ func (s *Service) finish(ctx context.Context, f flow, code, redirectURI string) 
 	}
 	var c claims
 	if err := idt.Claims(&c); err != nil {
+		return Result{}, err
+	}
+	if err := s.LoginPolicy.allow(c); err != nil {
 		return Result{}, err
 	}
 	email := c.address()
@@ -280,10 +287,16 @@ func (s *Service) resolve(ctx context.Context, org uuid.UUID, cfg Config, issuer
 	// pending link (accounts.TakeOverIn). Checked for an identity bound
 	// before as well, so a binding made before this check existed is cleaned
 	// up at its next sign-in.
-	var verified bool
-	if err := tx.QueryRow(ctx, `SELECT email_verified_at IS NOT NULL FROM accounts WHERE id=$1 FOR UPDATE`,
-		res.AccountID).Scan(&verified); err != nil {
+	var verified, admin bool
+	var storedEmail string
+	if err := tx.QueryRow(ctx, `SELECT email_verified_at IS NOT NULL, platform_role='system_admin', email FROM accounts WHERE id=$1 FOR UPDATE`,
+		res.AccountID).Scan(&verified, &admin, &storedEmail); err != nil {
 		return Result{}, err
+	}
+	// An already linked subject must not re-enter a local or privileged
+	// account by presenting a different email. Any new link rolls back here.
+	if !s.LoginPolicy.accountAllowed(storedEmail, email, admin) {
+		return Result{}, errPolicy
 	}
 	if !verified {
 		if err := accounts.TakeOverIn(ctx, tx, res.AccountID, NoPassword, name); err != nil {

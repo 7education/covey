@@ -862,6 +862,10 @@ func startReembed(ctx context.Context, mem *memory.Store, log *slog.Logger) {
 }
 
 func runServe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	loginPolicy, policyErr := sso.ParseLoginPolicy(os.Getenv("COVEY_SSO_LOGIN_POLICY"))
+	if policyErr != nil {
+		return policyErr
+	}
 	if cfg.MasterKeyHex == "" {
 		return fmt.Errorf("COVEY_MASTER_KEY missing (generate one with `covey genkey`)")
 	}
@@ -1550,7 +1554,7 @@ func runServe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		GitHubApp:        gitHubApp,
 		// Single sign-on per organisation (#723): configured by each
 		// organisation in the interface; nothing to set on the server.
-		SSO:            &sso.Service{Pool: pool, Box: box},
+		SSO:            &sso.Service{Pool: pool, Box: box, LoginPolicy: loginPolicy},
 		SessionTTL:     cfg.SessionTTL,
 		SiteURL:        cfg.SiteURL,
 		CookieSecure:   cfg.CookieSecure,

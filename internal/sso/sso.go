@@ -119,8 +119,9 @@ type Route struct {
 
 // Service holds the organisations' single sign-on.
 type Service struct {
-	Pool *pgxpool.Pool
-	Box  *sealbox.Box
+	LoginPolicy *LoginPolicy
+	Pool        *pgxpool.Pool
+	Box         *sealbox.Box
 	// LookupTXT resolves a DNS TXT record; nil: net.DefaultResolver.
 	LookupTXT func(ctx context.Context, name string) ([]string, error)
 	// HTTP talks to the providers; nil: a client with a timeout whose
@@ -177,6 +178,9 @@ func (s *Service) Save(ctx context.Context, org uuid.UUID, in Input) (Config, er
 	}
 	if u, err := url.Parse(in.Issuer); err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
 		return Config{}, fmt.Errorf("sso: the issuer is a URL such as https://login.example.org/realms/acme")
+	}
+	if err := s.LoginPolicy.provider(Config{Issuer: in.Issuer, ClientID: in.ClientID}); err != nil {
+		return Config{}, err
 	}
 	if s.ValidRole != nil && !s.ValidRole(in.DefaultRole) {
 		return Config{}, fmt.Errorf("sso: unknown role %q", in.DefaultRole)
