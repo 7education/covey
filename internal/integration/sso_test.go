@@ -400,3 +400,38 @@ func TestOrgSSOFailureIsVisible(t *testing.T) {
 		t.Fatalf("a success did not clear the last failure: %v", cfg)
 	}
 }
+
+func TestManagedSSOSeat(t *testing.T) {
+	s := newStack(t)
+	idp := newFakeIdP(t)
+	key, _ := sealbox.GenerateMasterKey()
+	box, _ := sealbox.New(key)
+	s.srv.SSO = &sso.Service{Pool: s.pool, Box: box, LoginPolicy: &sso.LoginPolicy{
+		Issuer: idp.srv.URL, ClientID: idp.clientID, Domains: []string{"test.local"},
+		Groups: []string{"/members", "/owners"}, OrgAdminGroups: []string{"/owners"},
+	}}
+	s.alsSystemadmin(t)
+	admin := login(t, s, "admin@test.local", "admin-passwort")
+	admin.expect(http.MethodPut, "/api/v1/org/sso", map[string]string{"issuer": idp.srv.URL, "client_id": idp.clientID, "secret": "s3cret"}, http.StatusOK)
+	admin.expect(http.MethodPost, "/api/v1/org/sso/domains", map[string]string{"domain": "test.local"}, http.StatusCreated)
+	admin.expect(http.MethodPost, "/api/v1/org/sso/domains/test.local/confirm", nil, http.StatusOK)
+	if _, err := s.pool.Exec(context.Background(), `UPDATE org_sso SET required=true WHERE org_id=$1`, s.orgID); err != nil {
+		t.Fatal(err)
+	}
+	signIn := func(group, want string) *apiClient {
+		t.Helper()
+		client, end := idp.signIn(t, s, "member@test.local", map[string]any{"sub": "member", "email": "member@test.local", "email_verified": true, "groups": []string{group}})
+		if e := ssoError(end); e != "" {
+			t.Fatal(e)
+		}
+		if got := client.expect(http.MethodGet, "/api/v1/auth/me", nil, http.StatusOK); got["Role"] != want || got["OrgID"] != s.orgID.String() {
+			t.Fatal(got)
+		}
+		return client
+	}
+	first := signIn("/owners", "org_admin")
+	second := signIn("/members", "auditor")
+	first.expect(http.MethodGet, "/api/v1/auth/me", nil, http.StatusUnauthorized)
+	signIn("/owners", "org_admin")
+	second.expect(http.MethodGet, "/api/v1/auth/me", nil, http.StatusUnauthorized)
+}

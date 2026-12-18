@@ -205,7 +205,8 @@ func (s *Service) finish(ctx context.Context, f flow, code, redirectURI string) 
 	if err := idt.Claims(&c); err != nil {
 		return Result{}, err
 	}
-	if err := s.LoginPolicy.allow(c); err != nil {
+	role, err := s.LoginPolicy.loginRole(c, cfg.Required)
+	if err != nil {
 		return Result{}, err
 	}
 	email := c.address()
@@ -219,12 +220,12 @@ func (s *Service) finish(ctx context.Context, f flow, code, redirectURI string) 
 	if c.EmailVerified != nil && !*c.EmailVerified {
 		return Result{}, fmt.Errorf("%w: %s", ErrUnverified, email)
 	}
-	return s.resolve(ctx, f.Org, cfg, idt.Issuer, idt.Subject, email, strings.TrimSpace(c.Name))
+	return s.resolve(ctx, f.Org, cfg, idt.Issuer, idt.Subject, email, strings.TrimSpace(c.Name), role)
 }
 
 // resolve binds the provider identity to an account and the account to a
 // seat.
-func (s *Service) resolve(ctx context.Context, org uuid.UUID, cfg Config, issuer, subject, email, name string) (Result, error) {
+func (s *Service) resolve(ctx context.Context, org uuid.UUID, cfg Config, issuer, subject, email, name, managedRole string) (Result, error) {
 	res := Result{OrgID: org, Email: email}
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
@@ -304,9 +305,13 @@ func (s *Service) resolve(ctx context.Context, org uuid.UUID, cfg Config, issuer
 		}
 	}
 
-	err = tx.QueryRow(ctx, `SELECT id FROM humans WHERE org_id=$1 AND account_id=$2`, org, res.AccountID).Scan(&res.SeatID)
+	var currentRole string
+	err = tx.QueryRow(ctx, `SELECT id, role FROM humans WHERE org_id=$1 AND account_id=$2 FOR UPDATE`, org, res.AccountID).Scan(&res.SeatID, &currentRole)
 	if errors.Is(err, pgx.ErrNoRows) {
 		res.SeatID = uuid.New()
+		if managedRole != "" {
+			cfg.DefaultRole = managedRole
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO humans (id, org_id, account_id, email, display_name, password_hash, role)
 			SELECT $1, $2, a.id, a.email, COALESCE(NULLIF(a.display_name, ''), a.email), a.password_hash, $4
 			FROM accounts a WHERE a.id=$3`, res.SeatID, org, res.AccountID, cfg.DefaultRole); err != nil {
@@ -314,6 +319,25 @@ func (s *Service) resolve(ctx context.Context, org uuid.UUID, cfg Config, issuer
 		}
 	} else if err != nil {
 		return Result{}, err
+	} else if managedRole != "" && currentRole != managedRole {
+		if currentRole == "org_admin" {
+			// Preserve a recovery administrator, including under concurrent demotions.
+			var other uuid.UUID
+			err = tx.QueryRow(ctx, `SELECT id FROM humans WHERE org_id=$1 AND role='org_admin' AND id<>$2 ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`, org, res.SeatID).Scan(&other)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return Result{}, errPolicy
+			}
+			if err != nil {
+				return Result{}, err
+			}
+		}
+		if _, err := tx.Exec(ctx, `UPDATE humans SET role=$1 WHERE org_id=$2 AND id=$3`, managedRole, org, res.SeatID); err != nil {
+			return Result{}, err
+		}
+		// Existing sessions must not inherit elevated access.
+		if _, err := tx.Exec(ctx, `DELETE FROM http_sessions WHERE account_id=$1`, res.AccountID); err != nil {
+			return Result{}, err
+		}
 	}
 
 	// Under "required" an account that signs in through the provider has no
