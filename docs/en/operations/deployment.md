@@ -558,3 +558,33 @@ Use a tested local system administrator for recovery. A local-only entry
 does not override an organisation password restriction. Test the policy
 before requiring SSO. Checks occur at sign-in. Empty or unset leaves default behaviour
 unchanged.
+
+## Optional SSO-only sign-in
+
+By default (`COVEY_AUTH_MODE=default` or unset) each organisation keeps
+its usual sign-in flow. To offer one company sign-in button, first configure
+OIDC, verify a domain and require SSO in that organisation. Test the provider
+and prepare recovery access before changing the server environment.
+
+```sh
+COVEY_AUTH_MODE=sso_only
+COVEY_SSO_DEFAULT_DOMAIN=example.org
+# Optional, requires a system administrator listed in the policy's local_only
+COVEY_RECOVERY_LISTEN_ADDR=127.0.0.1:8496
+```
+
+The verified domain selects the organisation. Its other verified domains
+and the instance login policy still apply. The server checks the routing
+domain at startup. The browser starts OIDC without an email hint. Public
+password login, signup, verification and reset are closed even during an
+identity provider outage. Existing browser sessions must sign in again.
+Ordinary API keys and runner authentication continue to work.
+
+The optional recovery listener accepts only system administrators whose
+addresses are in the login policy's local_only list. These accounts and
+system administrators cannot use public sessions or API keys. Use a
+trusted local client, SSH tunnel or Kubernetes pod port-forward to the
+loopback listener. Keep it out of services, ingress and reverse proxies.
+Restrict access to the network namespace and port-forward permission.
+Use a separate browser profile with HTTPS for secure cookies or a local
+API client. To return to the default mode remove all three settings.

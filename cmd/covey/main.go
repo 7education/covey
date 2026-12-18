@@ -866,6 +866,10 @@ func runServe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if policyErr != nil {
 		return policyErr
 	}
+	authMode, modeErr := httpapi.ParseAuthMode(os.Getenv("COVEY_AUTH_MODE"), os.Getenv("COVEY_SSO_DEFAULT_DOMAIN"), os.Getenv("COVEY_RECOVERY_LISTEN_ADDR"), loginPolicy)
+	if modeErr != nil {
+		return modeErr
+	}
 	if cfg.MasterKeyHex == "" {
 		return fmt.Errorf("COVEY_MASTER_KEY missing (generate one with `covey genkey`)")
 	}
@@ -1554,6 +1558,7 @@ func runServe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		GitHubApp:        gitHubApp,
 		// Single sign-on per organisation (#723): configured by each
 		// organisation in the interface; nothing to set on the server.
+		AuthMode:       authMode,
 		SSO:            &sso.Service{Pool: pool, Box: box, LoginPolicy: loginPolicy},
 		SessionTTL:     cfg.SessionTTL,
 		SiteURL:        cfg.SiteURL,
@@ -1574,6 +1579,9 @@ func runServe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		DataPlane:          dataPlane,
 	}
 
+	if err := srv.CheckSignIn(ctx); err != nil {
+		return err
+	}
 	httpServer := &http.Server{
 		Addr:    cfg.ListenAddr,
 		Handler: srv.Handler(),
@@ -1758,6 +1766,19 @@ func runServe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		runnerPool.FlushHomes(shutdownCtx)
 	}()
 
+	listener, err := authMode.ListenRecovery()
+	if err != nil {
+		return err
+	}
+	if listener != nil {
+		recovery := &http.Server{Handler: httpapi.RecoveryHandler(httpServer.Handler), ReadHeaderTimeout: httpServer.ReadHeaderTimeout, IdleTimeout: httpServer.IdleTimeout}
+		defer recovery.Close()
+		go func() {
+			if err := recovery.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Error("recovery listener stopped", "error", err)
+			}
+		}()
+	}
 	log.Info("covey serve", "addr", cfg.ListenAddr, "public", cfg.PublicURL, "build", buildinfo.String())
 	if err := httpServer.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err

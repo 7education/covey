@@ -410,8 +410,12 @@ func (s *Service) Discover(ctx context.Context, email string) (Route, bool, erro
 	if s == nil {
 		return Route{}, false, nil
 	}
-	domain := DomainOf(email)
-	if domain == "" {
+	return s.DiscoverDomain(ctx, DomainOf(email))
+}
+
+// DiscoverDomain resolves a verified login domain without inventing a login hint.
+func (s *Service) DiscoverDomain(ctx context.Context, domain string) (Route, bool, error) {
+	if s == nil || !validDomain(domain) {
 		return Route{}, false, nil
 	}
 	var r Route
