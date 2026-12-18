@@ -7,16 +7,19 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"covey/internal/identity"
 )
 
 // LoginPolicy is an optional instance-wide restriction on organisation SSO.
 // It cannot grant membership or replace domain ownership verification.
 type LoginPolicy struct {
-	Issuer    string   `json:"issuer"`
-	ClientID  string   `json:"client_id"`
-	Domains   []string `json:"domains"`
-	Groups    []string `json:"groups"`
-	LocalOnly []string `json:"local_only"`
+	Issuer         string   `json:"issuer"`
+	ClientID       string   `json:"client_id"`
+	Domains        []string `json:"domains"`
+	Groups         []string `json:"groups"`
+	OrgAdminGroups []string `json:"org_admin_groups,omitempty"`
+	LocalOnly      []string `json:"local_only"`
 }
 
 var errPolicy = errors.New("sso: login denied by instance policy")
@@ -46,6 +49,14 @@ func ParseLoginPolicy(raw string) (*LoginPolicy, error) {
 			return nil, invalid
 		}
 	}
+	if p.OrgAdminGroups != nil && len(p.OrgAdminGroups) == 0 {
+		return nil, invalid
+	}
+	for _, v := range p.OrgAdminGroups {
+		if !slices.Contains(p.Groups, v) {
+			return nil, invalid
+		}
+	}
 	for _, v := range p.LocalOnly {
 		if v != strings.ToLower(strings.TrimSpace(v)) || strings.Count(v, "@") != 1 || strings.HasPrefix(v, "@") || !validDomain(DomainOf(v)) {
 			return nil, invalid
@@ -61,24 +72,39 @@ func (p *LoginPolicy) provider(cfg Config) error {
 	return nil
 }
 
-func (p *LoginPolicy) allow(c claims) error {
+// loginRole returns an empty role when the organisation manages seats locally.
+// Group-managed seats require mandatory SSO so a password cannot bypass the IdP.
+func (p *LoginPolicy) loginRole(c claims, required bool) (string, error) {
 	if p == nil {
-		return nil
+		return "", nil
 	}
 	email := strings.ToLower(strings.TrimSpace(c.Email))
 	if c.EmailVerified == nil || !*c.EmailVerified || strings.HasPrefix(email, "@") || strings.Count(email, "@") != 1 || !slices.Contains(p.Domains, DomainOf(email)) || slices.Contains(p.LocalOnly, email) {
-		return errPolicy
+		return "", errPolicy
 	}
 	var groups []string
 	if json.Unmarshal(c.Groups, &groups) != nil {
-		return errPolicy
+		return "", errPolicy
+	}
+	if len(p.OrgAdminGroups) > 0 {
+		if !required {
+			return "", errPolicy
+		}
+		for _, g := range groups {
+			if slices.Contains(p.OrgAdminGroups, g) {
+				return identity.RoleOrgAdmin, nil
+			}
+		}
 	}
 	for _, g := range groups {
 		if slices.Contains(p.Groups, g) {
-			return nil
+			if len(p.OrgAdminGroups) > 0 {
+				return identity.RoleAuditor, nil
+			}
+			return "", nil
 		}
 	}
-	return errPolicy
+	return "", errPolicy
 }
 
 func (p *LoginPolicy) accountAllowed(stored, asserted string, admin bool) bool {

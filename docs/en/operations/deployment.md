@@ -538,13 +538,23 @@ A nonempty policy requires an HTTPS issuer, client ID, exact lowercase
 domains and groups. Invalid configuration stops startup. The signed ID
 token must include an email, a boolean `email_verified` set to true and
 a `groups` array containing at least one exact match. Configure the IdP
-to supply these claims in the ID token. Membership does not assign a role.
+to supply these claims in the ID token. By default, group membership only controls admission.
 The organisation still has to verify ownership of the email domain.
+
+To manage seat roles, first enable mandatory SSO with a linked organisation
+administrator and retain a separate recovery administrator. Then add
+`"org_admin_groups":["/workspace/owners"]` to the policy and include
+`/workspace/owners` in `groups`. Each admin group must be explicitly allowed.
+At every successful sign-in an exact admin group match grants organisation
+administrator access. Other admitted users receive the auditor role, including
+existing seats. Role changes end existing browser sessions for the account.
+Removing the last administrator or signing in without mandatory SSO fails
+closed in this mode. Removing a group at the provider does not immediately
+invalidate existing sessions or API keys. Revoke them separately when needed.
 
 With this policy active, system administrators and local-only addresses
 cannot sign in via organisation SSO. Linked accounts must keep their email.
 Use a tested local system administrator for recovery. A local-only entry
 does not override an organisation password restriction. Test the policy
-before requiring SSO. Checks occur at sign-in and do not revoke sessions
-or govern passwords or API tokens. Empty or unset leaves default behaviour
+before requiring SSO. Checks occur at sign-in. Empty or unset leaves default behaviour
 unchanged.

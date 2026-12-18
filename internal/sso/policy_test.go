@@ -17,7 +17,7 @@ func TestLoginPolicy(t *testing.T) {
 	for _, domain := range p.Domains {
 		for _, group := range p.Groups {
 			raw, _ := json.Marshal([]string{"/other", group})
-			if p.allow(claims{Email: "Test@" + domain, EmailVerified: &yes, Groups: raw}) != nil {
+			if _, err := p.loginRole(claims{Email: "Test@" + domain, EmailVerified: &yes, Groups: raw}, false); err != nil {
 				t.Fatal(domain, group)
 			}
 		}
@@ -39,7 +39,7 @@ func TestLoginPolicy(t *testing.T) {
 		{"user@example.org", &yes, `null`},
 		{"user@example.org", &yes, ""},
 	} {
-		if p.allow(claims{PreferredUsername: "user@example.org", Email: test.email, EmailVerified: test.verified, Groups: json.RawMessage(test.groups)}) == nil {
+		if _, err := p.loginRole(claims{PreferredUsername: "user@example.org", Email: test.email, EmailVerified: test.verified, Groups: json.RawMessage(test.groups)}, true); err == nil {
 			t.Errorf("accepted %+v", test)
 		}
 	}
@@ -57,7 +57,43 @@ func TestLoginPolicyConfiguration(t *testing.T) {
 		}
 	}
 	p, err := ParseLoginPolicy("")
-	if err != nil || p != nil || p.allow(claims{}) != nil || p.provider(Config{}) != nil || !p.accountAllowed("a", "b", true) {
+	role, roleErr := p.loginRole(claims{}, true)
+	if err != nil || p != nil || role != "" || roleErr != nil || p.provider(Config{}) != nil || !p.accountAllowed("a", "b", true) {
 		t.Fatal("default changed")
+	}
+}
+
+func TestManagedSeatRoles(t *testing.T) {
+	policy := func(groups string) (*LoginPolicy, error) {
+		return ParseLoginPolicy(strings.TrimSuffix(samplePolicy, "}") + `,"org_admin_groups":` + groups + "}")
+	}
+	for _, bad := range []string{`[]`, `["/unknown"]`, `["*"]`} {
+		if _, err := policy(bad); err == nil {
+			t.Fatalf("accepted %s", bad)
+		}
+	}
+	p, err := policy(`["/lead"]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	yes := true
+	c := claims{Email: "user@example.org", EmailVerified: &yes}
+	for _, tc := range []struct {
+		groups, role string
+		ok           bool
+	}{
+		{`["/read","/lead"]`, "org_admin", true},
+		{`["/lead","/write"]`, "org_admin", true},
+		{`["/read","/other/lead"]`, "auditor", true},
+		{`["/other/lead"]`, "", false},
+		{`["/lead",42]`, "", false},
+	} {
+		c.Groups = json.RawMessage(tc.groups)
+		if got, err := p.loginRole(c, true); got != tc.role || (err == nil) != tc.ok {
+			t.Fatal(tc.groups, got, err)
+		}
+		if _, err := p.loginRole(c, false); err == nil {
+			t.Fatal("optional SSO accepted")
+		}
 	}
 }
