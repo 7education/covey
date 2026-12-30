@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api, del, istSystemAdmin, post, put, ROLES, type Principal } from "../api";
 import { secretValueProps } from "../noAutofill";
+import { Refused } from "./Refused";
 
 // Single sign-on for the organisation (#723): the provider, the e-mail
 // domains it speaks for (proven by a DNS record), and whether it is required.
@@ -138,7 +139,7 @@ export default function SSOSettings({ me }: { me: Principal }) {
       {s.redirect_uri && (
         <p className="text-xs mb-3">
           <span className="muted">{t("sso.redirect")} </span>
-          <code>{s.redirect_uri}</code>
+          <code style={{ overflowWrap: "anywhere" }}>{s.redirect_uri}</code>
         </p>
       )}
 
@@ -188,13 +189,15 @@ export default function SSOSettings({ me }: { me: Principal }) {
           )}
         </div>
       )}
+      <Refused of={remove} className="text-xs mb-4" />
 
       <h3 className="text-sm mb-1">{t("sso.domains")}</h3>
       <p className="muted text-xs mb-2" style={{ maxWidth: 640 }}>
         {t("sso.domainsDesc")}
       </p>
       {domains.length > 0 && (
-        <table className="tbl text-sm mb-2">
+        <div className="overflow-x-auto mb-2">
+        <table className="tbl text-sm">
           <tbody>
             {domains.map((d) => (
               <tr key={d.domain}>
@@ -239,7 +242,9 @@ export default function SSOSettings({ me }: { me: Principal }) {
             ))}
           </tbody>
         </table>
+        </div>
       )}
+      <Refused of={dropDomain} />
       {verify.error && <p className="err text-xs mb-2">{(verify.error as Error).message}</p>}
       {confirmByHand.error && <p className="err text-xs mb-2">{(confirmByHand.error as Error).message}</p>}
       <form

@@ -8,7 +8,7 @@ The console is the view of somebody who *builds* a workforce. The team surface i
 
 A shell of its own at the root: the colleagues grouped by department, and a list of conversations — direct and group, newest first (section 3). A message to an agent is handed to it (section 5; with the triage off it becomes a task), a reply at a question becomes the resume input of the parked task, and what the backlog knows is read out of the backlog rather than copied into the conversation ([`03-lifecycle-scheduling.md`](03-lifecycle-scheduling.md), `internal/httpapi/chat.go`). Each agent carries a face computed from its slug, and the face shows whether it works, sleeps or has been stopped.
 
-**It is an opt-in per organisation, off by default while it is in beta** (#328). `organizations.team_surface` holds the switch, `GET`/`PATCH /api/v1/org/team-surface` read and set it (reading: every role; setting: whoever manages the organisation), and `/auth/me` carries it as `TeamSurface` so the interface picks its shell on the first answer. Off means: the console keeps the root, `/team/<id>` leads to the agent's page, there is no switch between the shells, and posting into a conversation answers 403 (`POST /agents/{id}/messages` and the conversation endpoints alike). The refusal sits in the server, not only in the interface. Reading a conversation stays open to its members, and replying to a parked task and reacting stay open, because they act on tasks and messages that exist whether the surface is on or not. The triage switch (section 5) is shown only while the surface is on, since without it there is no message to decide about.
+**It is part of every organisation** (#944). It began as an opt-in while it was in beta (#328); the switch is gone, and with it the console as a start page of its own. `/auth/me` still carries `TeamSurface`, true for every seat in an organisation, because the apps in use read it; a seat without an organisation has no conversations.
 
 ## 1. The org chart belongs here, as the directory
 
@@ -44,7 +44,7 @@ What waits for a person's decision was spread over two places: the conversation 
 
 **Gone:** the inbox page, its counter in the navigation, `GET /api/v1/inbox`, and the app's "What waits" list. The decision endpoints stay; the conversation calls them.
 
-*Since then:* `GET /api/v1/inbox` came back as the read behind the app's Inbox space (#794) and carries the agents' open questions as well (#797, [`27-mobile-app.md`](27-mobile-app.md)). It is a second view on the same entries, not a second place to decide them: the decision and the answer stay on their endpoints, and the conversation still carries every entry.
+*Since then:* `GET /api/v1/inbox` came back as the read behind what waits in the app's team view (#794, #886) and carries the agents' open questions as well (#797, [`27-mobile-app.md`](27-mobile-app.md)). It is a second view on the same entries, not a second place to decide them: the decision and the answer stay on their endpoints, and the conversation still carries every entry.
 
 ## 3. Conversations: direct and group
 
@@ -59,6 +59,13 @@ A thread with several participants is the point where "chat" stops being a view 
 - **Nothing from the backlog is mirrored in.** Two messages are the exception, both written by the platform for the agent: a task opened from a conversation reports its outcome back into that conversation (`backlog_tasks.conversation_id`, section 5), and a question a task parks on that came from outside any conversation goes into the direct conversation between the agent and its supervisor. The decidable entries of section 2 are the one further kind the platform writes, and they go to the responsible person.
 - **The old threads are not carried over.** The per-agent threads (`chat_messages`) stay readable in the audit and nowhere else, and every conversation starts empty. Carrying them over would have meant assigning each line of a shared thread to members it was never written to. The per-agent thread endpoints remain as aliases onto the person's direct conversation with the agent, so an app built against them keeps working ([`27-mobile-app.md`](27-mobile-app.md)).
 
+### Reporting a message, blocking a person (#1033)
+
+- **Every message somebody else wrote can be reported**, an agent's or a person's, with one of five reasons and an optional note (`POST /conversations/{id}/messages/{message}/report`). Who can read the message can report it. The report (`content_reports`) keeps the text and the name as they stood, so it outlives the conversation; reporting the same message again changes the report instead of adding one. The author is not told.
+- **Who deals with it is whoever answers for the place.** In an organisation the `org_admin`: a notice of class *decision* and the list under *Activity log → Reports*. In a personal workspace the person is their own administrator, so the report goes to the operators of the installation (*Platform → Reports*); they see the reported message and nothing else of the workspace, and the notice does not say whose it is. A report ends by being marked as dealt with. Nothing happens to the message or its author by itself: what follows — stopping the agent, removing a seat — is done where it always is.
+- **A person can block another person** (`PUT`/`DELETE /blocks/{id}`, table `human_blocks`, between seats). Neither writes to the other directly any more, whichever of them blocked; neither can put the other into a group. In a group both are in already, the blocked person's messages reach the one who blocked them without their text, do not count as unread and notify nobody. An agent is not blocked: it is stopped, muted or reported.
+- The roles that read conversations in the audit read them in full; a block changes what one member sees, not the record.
+
 ### Files in a message (#586)
 
 A message carries files, in both directions, and they are part of what was said: stored with the message (`conversation_attachments` — name, type, size, the bytes, and for a person's file the path it was put at in the agent's home), deleted with it, and kept out of the recording's blob store, whose depth and retention are the recording's and not the conversation's.
@@ -66,6 +73,19 @@ A message carries files, in both directions, and they are part of what was said:
 - **An agent hands a person a file** through `covey/message` with `files: ["~/out/post.png", …]` — paths in its home, or absolute. The daemon reads them inside the sandbox, since the control plane cannot see into it, and sends them base64-encoded in the `request_message` frame ([`01-architecture.md`](01-architecture.md)). **At most 10 files and 10 MiB together**: 10 MiB are 13.4 MiB of base64, which keeps the frame inside the daemon WebSocket's 16 MiB read limit. The daemon checks the sizes before it reads a byte; the control plane checks again before it writes one, and writes message and files in one transaction. The guard rail is the one of the message (`covey:message`); the recording keeps the file names, never the bytes. Anything larger stays in the home, and the message names its path.
 - **A person attaches files for an agent**: both message routes take `multipart/form-data` (`text`, `reply_to`, `file` repeated) beside the JSON they always took, under the same limits; files alone are a message. The server puts each file into the home of every agent the message addresses, under `chat/<message>/<name>` — a second file of the same name in one message gets its own — and records the write like one through the Files tab. What the agent reads of the message — the task made of it, the conversation a run or the triage sees — names those paths; the message itself stays what the person wrote. A home that cannot be written (no file access, a snapshot being read) refuses the message with the reason, because a note pointing at a file that is not there is worse than no message. A message with files skips the triage's quick answer and becomes work for a run: the turn reads text and cannot open the file.
 - **Who reads a file** is who reads the conversation: `GET /api/v1/chat/attachments/{id}` answers members, and the audit roles that read every conversation; anybody else gets the 404 of an unknown id. Images, PDF and MP4/WebM are shown in place under the Files preview's headers (`nosniff`, a CSP of nothing); everything else, and anything with `?download=1`, comes as a download. Attaching does not need the manage role the Files tab needs — a person who may write to the agent may hand it a file.
+
+### Writing from a messenger (#987)
+
+A person can hold the direct conversation with an agent from a messenger. Telegram is the first; `messenger.Channel` (`internal/messenger`) is the port a second one implements. It is another way into the same conversation and no object of its own: a message arrives through the path the interface uses, with the same checks (access level, stop switch, files, triage), and carries `via` in its meta.
+
+- **The operator** enters a bot token (`messenger.telegram_token`, sealed). The instance asks Telegram for messages by long polling, so it needs no public address; one process at a time holds the advisory lock for it. The read position moves before a message is worked on: one that is lost when the process dies is seen by the person, a purchase asked for twice is not.
+- **The organisation** allows it (`organizations.messengers`, off by default), because messages then leave the instance and are stored at the provider. A personal workspace needs no such decision; linking is that person's own.
+- **The link belongs to the login**, like the accounts and details of [`04-identity-secrets.md`](04-identity-secrets.md). It is made with a code from the person's own profile (stored as a hash, ten minutes, good once). An API key gets none, the app's included: the link would outlive the key and reach further than its seat, so the app opens the profile in the browser. The bot answers whose account it is. A chat without a link reaches nobody, and a group never does. Every message is held against the seats of now: one that expired or an organisation that switched the channel off ends it at once.
+- **Which agent.** A reply goes to the author of the message replied to. A name in front ("Mira, …") changes the partner, `/agents` offers them. Agents of all organisations of the login that allow the channel are there.
+- **What is delivered.** The answer goes to where the person last wrote from in that conversation, and the push of [`27-mobile-app.md`](27-mobile-app.md) stays away. If they want it, also what stood unread for a minute. Each thing once. When a question or an approval is settled anywhere, the message there is rewritten without its buttons.
+- **What stays in covey.** Logins, personal details, accounts, the live browser and configuration proposals: the question is announced, the form is not there. An approval can be given there only when the organisation allows that as well, when it is shown in full, and never for a purchase; the decision takes the same role check as `POST /approvals/{id}/decide`, at the moment of the press.
+
+What it does not do: whoever holds the person's unlocked phone writes as them, as with any app that stays signed in. Messages to a bot are not end-to-end encrypted.
 
 ## 4. Several organisations at once
 
@@ -102,9 +122,10 @@ the agent's runtime: that is a sandbox plus a seat plus a wake, which is the
 machinery the triage exists to avoid paying for. It is a cheap turn inside
 the control plane, and covey already has that shape — `internal/httpapi/assist.go`
 uses the organisation's credential server-side, without a sandbox, to help
-write a config. Off is the default, and off means today's behaviour exactly.
+write a config. A new organisation starts with it on (#908); off means that every
+message becomes a task.
 
-The model is the organisation's control-plane credential, found the way a run finds its own (#483, [`18`](18-runtimes-capacity.md)): the two org secrets by name, else the first usable credential of the Claude Code seats. `GET /api/v1/org/chat-triage` answers `available: false` only when neither exists, and then the settings card and every conversation with an agent say so — what is missing, that every message becomes a task until then, and, for an administrator, the links to Secrets and Infrastructure — rather than showing a greyed-out switch. The default stays off even where the model is available: it was chosen so that an upgrade changes nothing and no turn is paid for that nobody switched on, not because a credential was missing, and `organizations.chat_triage` cannot tell a switch left alone from one turned off.
+The model is the organisation's control-plane credential, found the way a run finds its own (#483, [`18`](18-runtimes-capacity.md)): the two org secrets by name, else the first usable credential of the Claude Code seats. `GET /api/v1/org/chat-triage` answers `available: false` only when neither exists, and then the settings card and every conversation with an agent say so — what is missing, that every message becomes a task until then, and, for an administrator, the links to Secrets and Infrastructure — rather than showing a greyed-out switch. An organisation from before #908 keeps its setting, so an upgrade changes nothing: `organizations.chat_triage` cannot tell a switch left alone from one turned off.
 
 The limits are the point, not a detail, because the turn runs **outside the
 sandbox**:
@@ -169,6 +190,14 @@ a model it says nothing, and the report stands on its own as before.
 
 **Without the triage** (#483) a message is still answered, not reported on. It becomes a task, because nothing decided otherwise — but a task marked as the answer to that message (`backlog_tasks.chat_answer`, set in the same insert and carried on by a continuation). Its run is told so at dispatch (`agents.ChatAnswerDoc` in place of the retelling instruction, plus the chat tone the triage would read): sort the message first, answer a greeting or a question without touching a target system, and write the result as the chat reply itself — short, in the message's language, no headings, no account of the run. When it is done, that result is written into the conversation as the agent's plain message (kind `text`, `meta.reports = result`, so the round writes it once), not as a `result` entry with the report behind it; a failure stays an `error`. A task the triage opened is not a chat answer and keeps the retelling. A brief to the People department is work whatever the switch says and keeps its result entry, which carries the drafts.
 
+**Ask or start, never both** (#902). A request to act is work even when its object has to be found first. The exception is a request that cannot begin without something only this person knows: the turn then asks for it in the conversation, and the task is opened with the reply. The acknowledgement of a task asks nothing — the run starts at once without the answer and would ask again. What the agent can say from general knowledge, a sum or a short wording is an answer.
+
+**Under an open question** the triage decides as well (#902). A plain message in a direct conversation is most likely the answer to the question an agent's task is parked on, but not always: a question back is answered and something unrelated becomes a task of its own, while the parked task waits on. The turn is shown the question beside the task. When it finds the answer, the task resumes with the person's own words, not the model's; when the turn fails, the message counts as the answer. Without the triage, for a reply to the question itself, for a message with files and for the People department the message answers the question directly (#638).
+
+**Suggested answers** (#903). A question may carry up to four short answers (`chat.Suggestions`: one line, at most 60 characters, each once): from the triage as `"suggestions"` beside an answer, from a run as `"suggestions"` in its `COVEY_STATUS` line beside the question. They stand in the message's meta, the API returns them as `suggestions`, and the surfaces show them as buttons at the last open question of a task and at the last message of a direct conversation. A tap sends the words as the person's own message, through the same endpoints and checks. Of several questions a task asked, only the last is open.
+
+**After a message that brings none** (#933), one short turn on the fast tier reads the end of the conversation and writes up to three messages the person might send next (`chat.Followups`), put beside the message once they are there. To a question they are its answers: the options it names, or a yes and a no with what follows (#946). They have to follow from this conversation; what would fit any is not offered, and after small talk there is nothing. Only in a direct conversation, only while the message is the last word, only with the triage on and a model configured, and not in a call. Opening a conversation makes up for what is missing: a last word of the past two weeks that nobody has thought about yet gets its turn then, once; that nothing was likely is remembered as an empty list, and a failed turn is logged and tried again after a few minutes. The sentences the clients bring themselves are the two that do not depend on the subject: what the agent can do, in an empty conversation, and how far it is, while it works.
+
 **As a teammate** (#457). A greeting in a group came back as "I answered your greeting and explained my role" — a report about an answer instead of the answer. Three changes, one per place the wording came from:
 
 - the triage's reply is always the JSON object, but a short chat line without any JSON is read as the answer rather than as a failed turn, so a greeting that the model answered with a bare emoji no longer becomes a task;
@@ -177,6 +206,10 @@ a model it says nothing, and the report stands on its own as before.
 - both turns are told that in a group the agent is one colleague among several: the author is named and addressed by first name, a greeting is answered as a greeting, nothing is said about tasks, runs or reports, nothing repeated that somebody already said, and less said than in a direct chat. A result that only records that something was done is not retold as such.
 
 How the agent talks there comes from the voice chosen for the chat — the department of the person who wrote, else the agent's chat slot, else the organisation's — with its card, two passages and its chat tone (address, tone, emoji and a line of free text, with an organisation default), plus the "how to speak with us" lines of the departments involved; the answer's meta names the voice and why ([`24`](24-voice.md), voices per occasion). An evaluation set of conversation scenarios with hard checks and a model-graded score (`internal/chat/testdata/eval`, `make eval-chat`) measures a change to these prompts.
+
+**Work for later** (#956). "Look again on Friday" is neither work for now nor a change to the heartbeat. The triage makes it a task with a moment (`at`), and the agent sleeps until then ([`03-lifecycle-scheduling.md`](03-lifecycle-scheduling.md), "Coming back to something"). For that the turn is told what time it is for the person who writes: web interface and app name their zone in the header `X-Covey-Zone` (`tz:Europe/Berlin` or `offset:60`), the message keeps it, and the task says it to the run. Without the header it is the server's time. A moment that cannot be read starts the task at once rather than losing it.
+
+**Work to repeat** (#957). "Every Monday at nine" is a task with a rhythm (`every`): the agent sets the routine up at once and says when it first runs, without a run and without a change to `HEARTBEAT.md`. What it repeats for the conversation already is shown to the turn; changing or ending one is a task, whose run does it. A rhythm that cannot be read becomes a task as well.
 
 **A wish to change the agent itself** (#491, a trial). "Check the inbox only every two hours" is neither a question nor work a run could do: an ordinary agent may not touch its own configuration (`covey/propose_agent_config` needs `agents:write` or `agents:review`). Behind the organisation setting `chat_config_proposals` (`GET`/`PATCH /api/v1/org/chat-config-proposals`, `{"enabled": bool}`, off by default, the manage roles switch it beside the triage) the triage gets a fifth move:
 
@@ -205,9 +238,62 @@ is allowed to know. The recommendation is: the role and the conversation, not th
 wiki memory. An answer that needs the memory is an answer that should have
 been a task.
 
+## One sidebar, three views of the team (#864)
+
+On a wide window the shell is one sidebar: the areas with their names, below them the list of conversations, the person at the foot. The list carries a field that narrows it by name, role or last line, and three filters — all, those waiting for the person, those at work; while either is set the list is flat, without departments.
+
+The team has three views, switched by the words in the page's title: **Live** (what waits for a decision, who works, who rests), **List** (every agent as a card; a card opens the agent's profile beside its conversation) and **Org chart**. With the surface on, the list and the chart are addressed as before (`/agents`, `/org`) but belong to the team: the sidebar marks Team there, the console's navigation does not list them, and its entry opens on the cost page. Without the surface the console keeps both, the list as a register of rows.
+
+There is no office view. The floor plan the surface once drew showed what the live view says in words, and is removed.
+
+## The agent beside the conversation (#864)
+
+A direct conversation with an agent has a panel at its right, and on a wide window the panel is open when the conversation opens. The head's panel button, the face and the name close and open it; the choice is kept in the browser, as is the panel's width, which a handle sets and a button switches between two sizes. On a narrow window the panel is closed until asked for and then takes the conversation's place. The open tab stands in the address (`?panel=`), an area opened inside a tab beside it (`sub=`).
+
+A question for personal details (#962) carries the button "share details" for the one person it is put to, in a direct conversation and in a group; everybody else sees the question alone. The details themselves are kept in the account settings, beside what was allowed for good.
+
+The profile lists the agent's logins for websites, by site and user name, to be added, replaced and removed (#961). A question for a login carries the button "enter login", which opens the same form in the conversation; an ordinary answer stays possible.
+
+The tabs are profile, tasks, browser, files, memory, tools and skills, and activity (recording and work record). The browser tab shows the page the agent has open or had open last ([`06-observability-control.md`](06-observability-control.md)). There is no terminal tab on the web; the recording's raw view is what comes nearest.
+
+**The profile is one sheet in plain language**, not the settings page in a column. The bird, the name and the state; the task the agent is working on, as a button that leads to the tasks tab; then role, who answers for it, the language model, and the period's spend against its budget as a meter. Below that, each section is a view onto what configures the agent, and a change made there is a change to that file, saved as a new version of the configuration through the same endpoint and with the same right (own) as the settings:
+
+| Section | What it shows | What it changes |
+|---|---|---|
+| Brief | `SOUL.md` | the text |
+| Ways of working | the second-level sections of `PLAYBOOKS.md`, by their headings | adds a section, removes one |
+| Access | the target systems the agent reaches, with their scopes | removes a line of `ACCESS.md`; granting leads to the tools tab |
+| Regularly | the heartbeats, with their rhythm | adds a line to `HEARTBEAT.md` (daily at a time, or at an interval), removes one |
+| What it may do | the guard rails in force for it: what needs an approval, what is denied | nothing; it links to the guard rails |
+
+The sheet ends with the configuration's version and with wake, hire, stop and resume. A seat with metadata only sees the head of the sheet and the notice, as before.
+
+**The tasks tab is where the agent's tasks are.** Nothing about tasks stands above the messages: the head's task button, with the number of what runs, opens this tab, and so does the task on the profile. It lists what runs (with the step it is at), what is open and what was done last, gives the agent a new task, discards one, and leads to a task's place in the conversation. The board with its columns, the search and the archive are the tab's second view, behind "all tasks".
+
+### How much is shown: three levels
+
+How much of an agent's work a person sees is that person's choice, kept with the account like its language (#931) and made in the menu at the foot of the sidebar or with the account's settings: **simple**, **standard** (the default) or **technical**. A level changes what is shown, never what somebody may do. Approving, declining, answering and stopping are there on every level, and every access check is where it was.
+
+| | simple | standard | technical |
+|---|---|---|---|
+| Steps of a piece of work in the conversation | none; "working" while it runs | one line, "*n* steps", that unfolds to the tools used | unfolded, each step with its command |
+| Where work came from (webhook, heartbeat, a colleague) | the plain word | the source | the whole origin |
+| An approval in the conversation | title, the draft folded, the buttons | the same | plus the action identifier and its short parameters |
+| Head of the conversation | role and state | role and state | plus the host the agent runs on |
+| Profile | the sheet | plus language model, findings and indicators, and one quiet link to the further settings | plus engine, host, token counts, the files as text, the further settings listed, and the link to the full agent page |
+| Tasks tab | title, state, date | plus the way to a task's steps | plus its origin |
+
+On the technical level the conversations have a choice of their own (#960), made beside the level and kept with it: only the answers, the steps folded, or every step with its command, which is the default. It decides the first four rows of the table, so somebody can have the technical settings and a quiet conversation. On the other two levels the conversation follows the level.
+
+The further settings are the areas of the agent page's settings — general (profile fields, name and slug, engine, model, effort, turns, voices, workplace, runner tags, services, warm sandbox, recording, budget, diagnostics, delete), schedule, trigger, behaviour (every configuration file, the assistant, templates and bundles), egress, secrets and access. Each opens inside the panel, one at a time, with the way back to the sheet; an address that names one is honoured on every level, so a finding that links to the schedule leads there. The steps are read off the agent's recording; a seat that may not read it sees no line for them.
+
+Above the composer a folded row offers a few ways to begin. Choosing one fills the field; sending stays with the person.
+
+The agent page stays, for the console and for an organisation without the surface. With the surface on, nothing in a conversation leads there for ordinary things; the exceptions are the review of a drafted colleague before hiring, and the technical level's link.
+
 ## What the surface must not become
 
-A second console. Every one of the four steps above has a version that ends there: an editable chart, a message that can change a config, a group conversation that assigns work to departments, a cross-org view that also writes. The line is the same each time — **the team surface reads across and writes narrowly**, and anything that configures an agent stays where the config already is. The config proposal of section 5 keeps to it: a message produces a proposal, and putting it in effect is the agent page's accept, with its roles and checks.
+A second console. Every one of the four steps above has a version that ends there: an editable chart, a message that can change a config, a group conversation that assigns work to departments, a cross-org view that also writes. The line is the same each time — **the team surface reads across and writes narrowly**, and anything that configures an agent stays where the config already is — the panel above is a view onto that place beside the conversation and writes through its endpoints, it is not a second one. The config proposal of section 5 keeps to it: a message produces a proposal, and putting it in effect is the agent page's accept, with its roles and checks.
 
 ## Related
 

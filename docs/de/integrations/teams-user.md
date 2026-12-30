@@ -1,7 +1,7 @@
 ---
 slug: teams-user
 title: Microsoft Teams als Person
-description: Eine Person lässt einen Agenten per delegiertem Zugriff in ihrem eigenen Teams arbeiten – er liest ihre Chats und Kanäle und schreibt in ihrem Namen, markiert als vom Agenten gesendet. Proof of Concept.
+description: "Ein Agent arbeitet per delegiertem Zugriff im Teams einer Person: Er liest ihre Chats und Kanäle und schreibt in ihrem Namen, markiert als vom Agenten gesendet."
 ---
 
 Ein Runbook für den Konnektor `teamsuser`. Mit dem [Organisations-Bot](teams-app.md)
@@ -16,7 +16,7 @@ as a person".
 
 ## 1. Voraussetzung: der Bot der Organisation
 
-Delegierter Zugriff läuft über den [Teams-Bot](teams-app.md) Ihrer
+Delegierter Zugriff läuft über den [Teams-Bot](teams-app.md) deiner
 Organisation – seine App-Registrierung oder die daneben eingetragene
 Delegations-App. Die delegierten Graph-Rechte und die Umleitungs-URI werden
 dort eingerichtet, wie in Abschnitt 4 jener Seite beschrieben. Auf dem Server
@@ -24,7 +24,7 @@ wird nichts konfiguriert.
 
 ## 2. Pro Person: verbinden
 
-1. **Zielsysteme → Microsoft Teams als Person:** den Agenten wählen, **Mein
+1. **Verbindungen → Microsoft Teams als Person:** den Agenten wählen, **Mein
    Teams verbinden**, mit dem eigenen Microsoft-Konto anmelden – im selben
    Browser.
 2. *Microsoft Teams as a person* einschalten und in der `ACCESS.md` des
@@ -35,19 +35,19 @@ wird nichts konfiguriert.
    ```
 
 3. Optional, für den Anfang empfohlen: eine Guard-Rail *Freigabe nötig* auf
-   `teamsuser:send_chat` und `teamsuser:post_channel`, damit Sie jede
-   Nachricht freigeben, bevor sie rausgeht.
+   `teamsuser:send_chat` und `teamsuser:post_channel`, damit du jede
+   Nachricht freigibst, bevor sie rausgeht.
 
 ## 3. Was der Agent kann
 
 | Aktion | Scope | |
 |---|---|---|
-| `list_chats` | read | Ihre Chats mit Thema und Mitgliedern |
+| `list_chats` | read | deine Chats mit Thema und Mitgliedern |
 | `read_chat` | read | die letzten Nachrichten eines Chats |
-| `send_chat` | write | eine Nachricht in einen Chat, in Ihrem Namen |
-| `list_channels` | read | die Teams und Kanäle, in denen Sie sind |
+| `send_chat` | write | eine Nachricht in einen Chat, in deinem Namen |
+| `list_channels` | read | die Teams und Kanäle, in denen du bist |
 | `read_channel` | read | die letzten Nachrichten eines Kanals |
-| `post_channel` | write | ein Beitrag oder eine Antwort im Kanal, in Ihrem Namen |
+| `post_channel` | write | ein Beitrag oder eine Antwort im Kanal, in deinem Namen |
 
 Jede Nachricht des Agenten endet mit „— sent by <Agent> (covey)".
 
@@ -58,4 +58,4 @@ Jede Nachricht des Agenten endet mit „— sent by <Agent> (covey)".
 - Erneuert Microsoft das Token nicht mehr (Passwortwechsel, widerrufene
   Zustimmung), scheitern die Aktionen mit „Teams neu verbinden" – der Agent
   handelt nie als jemand anderes.
-- Trennen auf derselben Seite (Sie selbst oder eine Org-Administration).
+- Trennen auf derselben Seite (du selbst oder eine Org-Administration).

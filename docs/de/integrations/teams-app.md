@@ -1,7 +1,7 @@
 ---
 slug: teams-app
 title: Microsoft Teams (Organisations-Bot)
-description: Ein Teams-Bot für die ganze Organisation, eingerichtet in der covey-Oberfläche – jeder Agent mit Zugriff ist ansprechbar, schreibt in Kanäle und kann mit dem eigenen Teams-Zugriff der schreibenden Person arbeiten. Keine Azure-Registrierung pro Agent, keine Server-Konfiguration.
+description: "Ein Teams-Bot für die ganze Organisation, eingerichtet in der covey-Oberfläche: Agenten sind ansprechbar und schreiben in Kanäle, ohne Azure-Registrierung je Agent."
 ---
 
 Ein Runbook für den Konnektor `teamsapp`. Er ist der zweite Weg nach Teams
@@ -16,7 +16,7 @@ organisation's Teams bot".
 | Azure-Registrierung | eine pro Organisation | eine pro Agent |
 | Eingerichtet | in der covey-Oberfläche | Secrets pro Agent |
 | Teams-App-Paket | aus covey herunterladen | von Hand |
-| Absender in Teams | Name Ihres Bots, der Agentenname in der Karte | der eigene Bot-Name des Agenten |
+| Absender in Teams | Name deines Bots, der Agentenname in der Karte | der eigene Bot-Name des Agenten |
 | Ungefragt in einen Kanal posten | ja (`post`) | nein |
 | Mit dem Zugriff der schreibenden Person arbeiten | ja (`teamsuser`) | nein |
 | Dateien | noch nicht | ja |
@@ -33,7 +33,7 @@ organisation's Teams bot".
 
 ## 2. In covey: den Bot eintragen
 
-**Zielsysteme → Microsoft Teams → Bot einrichten** (Org-Administration):
+**Verbindungen → Microsoft Teams → Bot einrichten** (Org-Administration):
 Name, App-ID, Tenant-ID, Clientschlüssel. *Prüfen und speichern* fragt bei
 Microsoft, ob die drei zusammenpassen; ein Tippfehler scheitert hier, mit
 Microsofts Begründung. Das Secret wird versiegelt gespeichert und nie wieder

@@ -104,7 +104,7 @@ export const PUBLIC_ROUTES: PublicRoute[] = [
    The Go handler needs them in the same list as the other public paths
    (vite.config.ts writes app-routes.json) — otherwise a call of the
    confirmation link answers with 404 instead of with the UI. */
-export const MAIL_LINK_PATHS = ["/verify", "/reset"];
+export const MAIL_LINK_PATHS = ["/verify", "/reset", "/invite"];
 
 /* Addresses the covey app claims on app.covey.work (#333,
    internal/httpapi/applinks.go). /pair is the pairing link in the QR code: on
@@ -133,18 +133,20 @@ export function matchRoute(pathname: string): { route: PublicRoute; lang: Lang }
    (internal/httpapi/spa.go) needs them to tell apart two things that look the
    same: an app route that has to fall through to the SPA, and a typo that
    deserves an honest 404. Matching the routes in
-   App.tsx — App.test.tsx holds the two together. */
+   AppShell.tsx — appPrefixes.test.ts holds the two together. */
 export const APP_ROUTE_PREFIXES = [
   "/administration",
   "/agents",
   "/approvals",
   "/audit",
   "/team",
+  "/connect",
   "/costs",
   "/egress",
   "/guardrails",
   "/improvements",
   "/inbox",
+  "/knowledge",
   "/notes",
   "/org",
   "/orgs",
@@ -159,10 +161,12 @@ export const APP_ROUTE_PREFIXES = [
   "/setup",
   "/skills",
   "/targets",
+  "/tasks",
   "/templates",
   "/users",
   "/voices",
   "/workflows",
   "/workplaces",
+  "/workspace",
   "/infrastructure",
 ];

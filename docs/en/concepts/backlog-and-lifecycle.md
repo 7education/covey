@@ -41,10 +41,11 @@ When an event with the same key arrives later, it wakes exactly that task again,
 - **Webhook** — the target system calls covey when something happens there. The fastest route, and the only one without idle polling.
 - **Heartbeat** — a schedule from `HEARTBEAT.md`, e.g. `- alle: 30m titel: Inbox aufgabe: Triage new tickets.` With `nur-wenn:` the control plane cheaply checks first whether there is anything to do at all, and otherwise lets the agent sleep. With `nur-zwischen: 08:00-18:00 Europe/Berlin` an entry fires only inside that time of day — two entries with complementary windows give a shorter interval by day and a longer one by night.
 - **By hand** — "Wake" in the interface, or an API call.
+- **By itself** — where a person switched it on, the agent looks at their mail, calendar and what was left open ([Speaking up unasked](noticing.md)).
 
 ## Messages in the team chat
 
-A message to an agent in the team chat does not have to become a task. With **Organization → Answer or task** switched on, a cheap turn in the control plane — no sandbox, no target system, only the org chart, the agent's own backlog and the conversation — decides: answer on the spot ("did that go out yesterday?", a greeting, a thank-you), add a note to a task that is already running, or open a task for real work. In a group the agent only takes messages that mention it.
+A message to an agent in the team chat does not have to become a task. With **Organization → Answer or task** switched on, as it is in a new organisation, a cheap turn in the control plane — no sandbox, no target system, only the org chart, the agent's own backlog and the conversation — decides: answer on the spot ("did that go out yesterday?", a greeting, a thank-you), add a note to a task that is already running, or open a task for real work. In a group the agent only takes messages that mention it.
 
 A task opened from a conversation is told that its result is read out there, so the run writes the answer itself rather than a summary for the record; a second cheap turn retells it in a few sentences of chat, and the full result stays one tap away.
 

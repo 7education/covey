@@ -184,7 +184,11 @@ Three rules make it something one can press:
 - **The built-in runner is not updated this way.** It is the control plane's own process, and it is updated by updating the control plane.
 - **A runner that predates the feature is told, not waited for.** It would ignore the message, and the caller would wait out the whole timeout for an answer that is never coming — ending in "does not answer", which is this platform's sentence for a broken host. So `registered` carries a `features` list: a new optional field rather than a new protocol version, because the handshake demands an exact version match and raising it would disconnect precisely the population that needs to be told something.
 
-Which version: the server's own when that is a released one, otherwise the newest published release — an instance built from `main` is ahead of every release, and prescribing its own version would send the host looking for an artefact that does not exist. `COVEY_RUNNER_DOWNLOAD_BASE` points the download somewhere else for an installation that does not reach GitHub, or one that publishes builds of its own.
+**Nobody has to press it.** A remote runner brings itself up to date in the same gap a planned update waits for (`runners.auto_update`, on by default, off per host in its maintenance section). The rule is narrow: from one published release to a newer one. A build somebody made by hand stays, and nothing goes backwards unasked. A failed attempt is shown on the runner's page and repeated after an hour, then at doubling intervals up to a day; the memory of it survives the reconnect, so a host that comes back with its old version does not start over at once. A version somebody asked for goes first.
+
+**A packaged runner is left out.** The one inside the desktop app must not replace its own file, because that breaks the signature of the bundle, and the Kubernetes image carries a provider the published binary does not have. Neither announces `self_update`, both refuse the message, and a personal computer is never asked. They are updated together with the app or the image.
+
+Which version: the server's own when that is a released one, otherwise the newest published release — an instance built from `main` is ahead of every release, and prescribing its own version would send the host looking for an artefact that does not exist. `COVEY_RUNNER_DOWNLOAD_BASE` points the download somewhere else for an installation that does not reach GitHub, or one that publishes builds of its own. With such an address and a server that is no release, nobody can say what lies there, so nothing happens by itself.
 
 ### Protocol version
 
@@ -464,7 +468,7 @@ The cold start is therefore no longer a question of switching agents but only of
 
 Deliberately simple, because no runner has to be "the right one" — only the cheapest:
 
-1. Candidates: the **connected** runners of the agent's **organisation** whose tags satisfy its `runner_tags`. The organisation comes first and is not a filter among others: a runner of a foreign tenant is not a worse candidate, it is none. And the tags are the **only** filter — see below.
+1. Candidates (for an agent placed on a person's computer there is only that one — see "A person's own computer"): the **connected** runners of the agent's **organisation** whose tags satisfy its `runner_tags`. The organisation comes first and is not a filter among others: a runner of a foreign tenant is not a worse candidate, it is none. And the tags are the **only** filter — see below.
 2. Of those, preferably the one the agent last ran on (`last_runner_id`) — its working copy is warm there.
 3. Then the one that already holds the image: a start that has nothing to fetch is the cheaper one.
 4. Otherwise the one with the fewest running sandboxes. No bin packing, no resource modelling.
@@ -630,6 +634,8 @@ Two places, and they answer different questions.
 
 The agent reads the file (it is in a checkout it made on a machine only it can see) and sends the **content**; a path would have to be resolved by a control plane that does not reach into sandboxes. What comes back is three lists, because three different things happened: `started`, `skipped` (not for you — the project's own application above all, which is built from the source the agent has and therefore belongs *inside* its sandbox), and `refused` (the organisation does not allow that image). Only the third is somebody else's decision to change, and the agent is told so rather than left to retry.
 
+**It answers before the image is there** (#603). Pulling one can take longer than a request may, so the call waits 20 seconds and then answers `state: provisioning` with the names. The same call, or one without parameters, reports the three lists or the error when it is through; until then nothing is started a second time. The work runs beside the message loop of the run, which goes on.
+
 Partial is normal on this path, and that is the difference from the declared set at the wake. A compose file legitimately contains services that must not run beside a sandbox; refusing the file because of them would make the mechanism useless for the files it exists for. The declared set is different in kind — somebody stated exactly that, so one of them missing means the configuration is wrong.
 
 The subset that is read: `image`, `environment` (both spellings compose allows), and nothing else. `build:` marks a service as the project's own. A host bind mount, `privileged`, `cap_add`, `devices`, a foreign `network_mode` or `pid` namespace each cost that one service its place, with the reason — those are the keys that would turn a service into a way onto the runner.
@@ -654,6 +660,37 @@ From this follow hard rules:
 - **TLS is mandatory.** The control plane has to be reachable from foreign hosts; `COVEY_PUBLIC_URL` over plaintext HTTP would be the disclosure of every daemon token.
 - **Revocation and audit per runner.** A runner token is individually revocable; registration, connection, every sandbox assignment and every `home_op` are auditable events ([`06-observability-control.md`](06-observability-control.md)).
 
+## A person's own computer
+
+A runner can belong to a **person** instead of to the organisation (#885, `runners.owner_id`): the computer the desktop app runs on ([`27-mobile-app.md`](27-mobile-app.md)). It is there for one reason — the work lies on that computer and is not meant to leave it, or is too large to copy — and that turns three rules of the scheduling around:
+
+- **Nothing reaches it on its own.** It is no candidate for any agent. An agent works there only when it was placed there (`agents.host_runner_id`), only by the computer's owner, and only while that person is responsible for the agent. The app places it; nobody can place an agent on somebody else's computer.
+- **An agent placed there starts nowhere else.** Not on the built-in runner either: what it works with lies on that computer. While it is off, the task stays put and says so. Tags are not asked — the placement is the more specific word.
+- **The host has a say of its own.** It starts only agents its owner put there, whatever the control plane asks for, and which folders are mounted is known on the host alone.
+
+An agent that leaves such a computer takes its latest state with it (#937): before it is placed elsewhere, its home is carried into the store from there, and if that fails while the computer is connected, it stays. A computer that is not connected holds nobody back.
+
+Such a computer comes and goes with its owner, so its disconnecting is no fault of the platform and is not reported as one (#935): the notification about a runner that has gone is for the organisation's own hosts. The list of runners names whose computer it is.
+
+All of this is checked at each start and not only when the agent is placed: if the organisation switches it off, or the owner loses the responsibility, the agent stops starting there. It does not move by itself — that is a decision, with the folders in mind.
+
+**The trust boundary moves, and the organisation has the last word** (`organizations.personal_computers`, on unless an administrator switches it off, #922). What is said above about a runner holds here for a private machine: whoever owns it can read everything the sandbox holds, the credentials brokered to the agent while it works included, and its runner token fetches blocks of the organisation's store by their hash. For an agent its owner is responsible for that is little more than the owner has already; it is more than nothing, and an organisation that does not want it says so once. Guard rails, approvals, recording and the egress allowlist apply as on any runner.
+
+### Without Docker
+
+A Mac needs no Docker for this (#922). Where Docker does not answer, or the owner has switched it off, the runner starts `coveyd` as a process of the computer in the sandbox macOS itself has (`internal/runner/native_darwin.go`, the profile in `seatbelt.go`). A Docker that stops answering is given up after a minute, and the agents go on this way. Same protocol, same home, same daemon; what differs:
+
+| | |
+|---|---|
+| **Files** | The agent reads and writes its home and a temporary directory, and of the person's files only the shared folders, a read-only one only to read. The system's programs and libraries are readable. Everything else is closed, `/tmp` and the keychain included. |
+| **Folders** | Links under `~/shared`, not mounts. They are taken back when the agent stops and never written to the store: they name places on the computer. |
+| **Network** | Only this computer is reachable, and on it the runner's egress proxy, which the daemon's own line to the control plane goes through as well. A program that ignores the proxy settings gets nothing out, so the allowlist holds here more firmly than in the cooperative mode with Docker. |
+| **Other programs** | No Apple events, no opening of apps, no Docker socket, no look at the arguments or environment of other processes. |
+| **Engine** | Claude Code from a release pinned by digest in `internal/engines/native-engines.json`, never the person's own installation. An engine of the catalogue that is a single file runs where its interpreter is there. Others need Docker, and the start says so. |
+| **Browser** | A Chrome without a window (`chrome-headless-shell`), from a release pinned the same way and fetched only for an agent that has the browser granted (#929). It runs inside the same sandbox and goes through the egress proxy like everything else; the profile adds the one name its processes find each other under. The person's own browser is not used: it is signed in as them. The page shows in the app, beside the conversation ([`06-observability-control.md`](06-observability-control.md)). If it cannot be fetched, the agent starts without. |
+
+It is less than a container in three respects, and they are the price: there is no workplace image, so only the tools the Mac has; there are no services beside the agent; and memory and cores are not limited. What listens on the computer's own loopback address is reachable for the agent, as `host.docker.internal` is from a container. This way exists for a person's own computer only. A runner of the organisation keeps to Docker or Kubernetes.
+
 ## Egress with distributed runners
 
 Hard isolation mode (`network`) requires a proxy **in the sandbox's network segment** — that is, per runner, started and maintained by the runner. Three changes compared with today:
@@ -662,7 +699,7 @@ Hard isolation mode (`network`) requires a proxy **in the sandbox's network segm
 2. **The allowlist through the API instead of through the DB.** The proxy asks the control plane (authenticated with the runner token) and caches; the control plane pushes changes via `set_allowlist`. That is the prerequisite named above and **the right construction even without runners** — the proxy is an enforcement point, not a database client.
 3. **The control plane is a genuine foreign host.** `host.docker.internal` becomes the public address; it has to be on the proxy's internal allowlist so that the daemon link gets through hard mode. The mechanism for that exists (`COVEY_EGRESS_ALLOW`), only the value is no longer automatically right.
 
-**The mode is the host's.** A remote runner reads `COVEY_EGRESS_ENFORCE` and `COVEY_EGRESS_ISOLATION` (and the `egress_*` keys of its config) on its own host, with the control plane's defaults: enforced, cooperative. Both runners configure the docker provider through the same code (`Docker.UseHardEgress`, `StartCooperativeProxy`); the remote runner's cooperative proxy runs in the `covey-runner` process and asks the control plane through the API, as the proxy container does. The remote runner originally set none of this, and its sandboxes ran without any allowlist (#707) — the kind of gap a second wiring produces. The cooperative mode does not stop exfiltration on either runner: the sandbox is only told to use the proxy. Only `network` takes the direct route away.
+**The mode is the host's.** A remote runner reads `COVEY_EGRESS_ENFORCE` and `COVEY_EGRESS_ISOLATION` (and the `egress_*` keys of its config) on its own host, with the control plane's defaults: enforced, cooperative. Both runners configure the docker provider through the same code (`Docker.UseHardEgress`, `StartCooperativeProxy`); the remote runner's cooperative proxy runs in the `covey-runner` process and asks the control plane through the API, as the proxy container does. The remote runner originally set none of this, and its sandboxes ran without any allowlist (#707) — the kind of gap a second wiring produces. The cooperative mode does not stop exfiltration on either runner: the sandbox is only told to use the proxy. Only `network` takes the direct route away. Wherever a sandbox is given the proxy it is also given `NODE_USE_ENV_PROXY=1`, because Node ignores the proxy variables without it (#1004); an organisation's engine variables cannot override either. At the hard level it also gets the proxy in `GRADLE_OPTS`, since the JVM reads none of these variables (#1011).
 
 ## File access
 
@@ -722,6 +759,10 @@ The store's fill level additionally belongs on the dashboard: total size, growth
 ## Optional Kubernetes provider
 
 Docker remains the default. A registered runner built with `-tags kubernetes` and configured with `COVEY_RUNNER_PROVIDER=kubernetes` can run each agent in a Pod with a single-writer home and isolated temporary services over the same protocol. See the [operator guide](../docs/en/operations/kubernetes-runner.md) for runtime, network and storage requirements.
+
+## Shared folders
+
+A folder shared with an agent is `~/shared/<name>` in its home, whichever way it gets there: mounted from the computer the agent works on, or a copy the desktop app keeps in step through the files interface (`GET /agents/{id}/files/tree`, the upload, download, move and delete the browser uses). The daemon names the folders in the prompt, with what the agent may do in them; a mounted folder is read-only by the mount and not by the sentence. A copy carries a note under `shared/.covey/` with a number that grows with each change, so that a home restored from an older state is recognised as one and does not undo what happened since. A mounted folder is not part of the home and never in a snapshot.
 
 ## Not in the first pass
 

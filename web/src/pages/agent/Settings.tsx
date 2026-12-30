@@ -1,3 +1,4 @@
+import { Zeichen } from "../../components/navicons";
 import { useState, type CSSProperties } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router";
@@ -10,6 +11,7 @@ import {
   del,
   type Agent,
   type RuntimeInfo,
+  type RuntimeInstance,
   type SandboxService,
   type Workplace,
 } from "../../api";
@@ -23,37 +25,74 @@ import { Heartbeats } from "./Heartbeats";
 import { WebhookTrigger } from "./Webhook";
 import { AgentVoices } from "../voices/Slots";
 import { AgentAccessPanel } from "../../components/AgentAccess";
+import { useConfigClosed } from "../../components/ConfigSource";
 
-export function AgentSettings({
-  agent,
-  editable,
-  canManage,
-  canSecrets,
-  isSecurity,
-  role,
-}: {
+import { usePersonal } from "../../personal";
+import { Refused, settled } from "../../components/Refused";
+
+type PaneProps = {
   agent: Agent;
   editable: boolean;
   canManage: boolean;
   canSecrets: boolean;
   isSecurity: boolean;
   role?: string;
-}) {
+};
+
+/** The areas of an agent's settings this seat may open, in order: key and
+ *  title. The agent page shows them as a menu at the side; the panel beside a
+ *  conversation lists them under "advanced" and opens one at a time. */
+export function settingsSubs(t: TFunction, canManage: boolean, canSecrets: boolean, personal = false): [string, string][] {
+  return (
+    [
+      ["allgemein", t("agent.settings.subGeneral"), true],
+      ["heartbeat", t("agent.settings.subSchedule"), true],
+      ["webhook", t("agent.settings.subTrigger"), canManage && !personal],
+      ["config", t("agent.settings.subBehaviour"), true],
+      ["egress", t("agent.settings.subEgress"), !personal],
+      ["secrets", t("agent.settings.subSecrets"), canSecrets],
+      ["zugriff", t("agent.settings.subAccess"), !personal],
+    ] as [string, string, boolean][]
+  )
+    .filter(([, , allowed]) => allowed)
+    .map(([key, label]) => [key, label]);
+}
+
+/** One area of the settings, without the menu around it. With a configuration
+ *  from a repository (#915) it is read here; what does not stand there —
+ *  recording, voices, credentials, removing the agent — stays. */
+export function AgentSettingsPane({ sub, agent, editable, canManage, canSecrets, isSecurity, role }: PaneProps & { sub: string }) {
+  const closed = useConfigClosed();
+  return (
+    <>
+      {sub === "allgemein" && <AgentSettingsGeneral agent={agent} editable={editable && !closed} operable={editable} />}
+      {sub === "heartbeat" && <Heartbeats agentId={agent.id} canManage={canManage} killed={agent.killed} />}
+      {sub === "webhook" && canManage && <WebhookTrigger agentId={agent.id} />}
+      {sub === "config" && (
+        <Config
+          agentId={agent.id}
+          slug={agent.slug}
+          displayName={agent.display_name}
+          canManage={canManage && !closed}
+          canExport={canManage || isSecurity}
+        />
+      )}
+      {sub === "egress" && <AgentEgress agentId={agent.id} canEdit={canSecrets && !closed} />}
+      {sub === "secrets" && canSecrets && <AgentSecrets agentId={agent.id} closed={closed} />}
+      {sub === "zugriff" && <AgentAccessPanel agent={agent} role={role} />}
+    </>
+  );
+}
+
+export function AgentSettings(props: PaneProps) {
+  const { canManage, canSecrets } = props;
   const { t } = useTranslation();
   const [sp, setSp] = useSearchParams();
   // The sub-item stands in the URL: shareable links to the config of an
   // agent were possible before and should stay that way.
-  const subs = [
-    ["allgemein", t("agent.settings.subGeneral"), true],
-    ["heartbeat", t("agent.settings.subSchedule"), true],
-    ["webhook", t("agent.settings.subTrigger"), canManage],
-    ["config", t("agent.settings.subBehaviour"), true],
-    ["egress", t("agent.settings.subEgress"), true],
-    ["secrets", t("agent.settings.subSecrets"), canSecrets],
-    ["zugriff", t("agent.settings.subAccess"), true],
-  ] as const;
+  const subs = settingsSubs(t, canManage, canSecrets, usePersonal());
   const wanted = sp.get("sub") ?? "allgemein";
-  const sub = subs.some(([k, , allowed]) => k === wanted && allowed) ? wanted : "allgemein";
+  const sub = subs.some(([k]) => k === wanted) ? wanted : "allgemein";
   const setSub = (key: string) =>
     setSp(
       (prev) => {
@@ -72,48 +111,40 @@ export function AgentSettings({
           stays visible while scrolling and takes nothing from the height
           of the content. */}
       <nav className="settings-nav" role="tablist">
-        {subs
-          .filter(([, , allowed]) => allowed)
-          .map(([key, label]) => (
-            <button
-              key={key}
-              role="tab"
-              aria-selected={sub === key}
-              className={`nav-item${sub === key ? " active" : ""}`}
-              onClick={() => setSub(key)}
-            >
-              {label}
-            </button>
-          ))}
+        {subs.map(([key, label]) => (
+          <button
+            key={key}
+            role="tab"
+            aria-selected={sub === key}
+            className={`nav-item${sub === key ? " active" : ""}`}
+            onClick={() => setSub(key)}
+          >
+            {label}
+          </button>
+        ))}
       </nav>
       <div className="min-w-0">
-        {sub === "allgemein" && <AgentSettingsGeneral agent={agent} editable={editable} />}
-        {sub === "heartbeat" && <Heartbeats agentId={agent.id} canManage={canManage} killed={agent.killed} />}
-        {sub === "webhook" && canManage && <WebhookTrigger agentId={agent.id} />}
-        {sub === "config" && (
-          <Config
-            agentId={agent.id}
-            slug={agent.slug}
-            displayName={agent.display_name}
-            canManage={canManage}
-            canExport={canManage || isSecurity}
-          />
-        )}
-        {sub === "egress" && <AgentEgress agentId={agent.id} canEdit={canSecrets} />}
-        {sub === "secrets" && canSecrets && <AgentSecrets agentId={agent.id} />}
-        {sub === "zugriff" && <AgentAccessPanel agent={agent} role={role} />}
+        <AgentSettingsPane {...props} sub={sub} />
       </div>
     </div>
   );
 }
 
-function AgentSettingsGeneral({ agent, editable }: { agent: Agent; editable: boolean }) {
+function AgentSettingsGeneral({ agent, editable, operable }: { agent: Agent; editable: boolean; operable: boolean }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const navigate = useNavigate();
+  /* A personal workspace has one engine and one workplace, the platform's. */
+  const personal = usePersonal();
   const runtimes = useQuery({
     queryKey: ["runtimes"],
     queryFn: () => api<RuntimeInfo[]>("/runtimes"),
+  });
+  // The seats, because a seat of a gateway engine may say which models and
+  // effort levels ITS endpoint serves — and then those are the choice here.
+  const seats = useQuery({
+    queryKey: ["runtime-instances"],
+    queryFn: () => api<RuntimeInstance[]>("/runtime-instances"),
   });
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["agent", agent.id] });
@@ -203,23 +234,28 @@ function AgentSettingsGeneral({ agent, editable }: { agent: Agent; editable: boo
   });
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  const anyError = [setName, setSlug, setRuntime, setModel, setEffort, setMaxTurns, setRecordingLevel, setBudget].find(
-    (m) => m.isError,
-  );
-
   const rtList = runtimes.data ?? [];
   // The effort levels come from the engine, not from this file: an engine
   // without the knob should not be offered one. As long as the runtime list
   // is still loading, we show the row only if the agent already has a level
   // set — otherwise it flashes up and disappears again.
-  const effortLevels = rtList.find((rt) => rt.name === agent.runtime)?.capabilities.effort_levels ?? [];
+  // The agent's seat speaks first, where it is a seat of the agent's engine
+  // and names lists of its own; the engine's declaration otherwise.
+  const seat = (seats.data ?? []).find((rt) => rt.id === agent.runtime_id && rt.engine === agent.runtime);
+  const seatLevels = seat?.effort_levels ?? [];
+  const seatModels = seat?.models ?? [];
+  const effortLevels =
+    seatLevels.length > 0
+      ? seatLevels
+      : (rtList.find((rt) => rt.name === agent.runtime)?.capabilities.effort_levels ?? []);
   /* The models the engine actually runs. Empty does NOT mean "none", but
      "not declared" — in front of a single provider the list belongs to the
      provider, and then it stays the free-text field as before. If an engine
      declares its ids (a gateway does that), this becomes a selection: a
      free-text field would offer models there that the instance lists but does
      not run — and there is no default to fall back onto. */
-  const models = rtList.find((rt) => rt.name === agent.runtime)?.capabilities.models ?? [];
+  const models =
+    seatModels.length > 0 ? seatModels : (rtList.find((rt) => rt.name === agent.runtime)?.capabilities.models ?? []);
   // covey Doctor is named the same everywhere: name and slug belong to the
   // platform, not to the organisation. The block sits in the server (409) —
   // here it only sits visibly in front, so nobody types into a field whose
@@ -269,9 +305,9 @@ function AgentSettingsGeneral({ agent, editable }: { agent: Agent; editable: boo
               className="btn sm"
               title={t("agent.settings.rollDice")}
               disabled={setName.isPending}
-              onClick={async () => setName.mutate((await rollAgentName()).name)}
+              onClick={async () => setName.mutate((await rollAgentName(agent.job_title ?? "")).name)}
             >
-              🎲
+              <Zeichen name="dice" />
             </button>
           )}
         </span>
@@ -279,6 +315,7 @@ function AgentSettingsGeneral({ agent, editable }: { agent: Agent; editable: boo
           {isDoctor ? t("agent.settings.fixedIdentity") : t("agent.settings.nameHint")}
         </span>
       </div>
+      <Refused of={setName} />
       <div style={{ ...row, borderBottom: "none" }}>
         <span className="text-sm">{t("agent.settings.slug")}</span>
         <span className="flex items-center gap-2">
@@ -308,7 +345,7 @@ function AgentSettingsGeneral({ agent, editable }: { agent: Agent; editable: boo
     <div className="card mb-4" style={{ maxWidth: 760, padding: "14px 18px 4px" }}>
       <div className="text-sm font-medium mb-1">{t("agent.settings.group.thinking")}</div>
       <p className="muted text-xs mt-0 mb-2">{t("agent.settings.group.thinkingHint")}</p>
-      <div style={row}>
+      {!personal && <div style={row}>
         <span className="text-sm">{t("agent.settings.runtime")}</span>
         <select
           value={agent.runtime}
@@ -324,7 +361,7 @@ function AgentSettingsGeneral({ agent, editable }: { agent: Agent; editable: boo
           ))}
         </select>
         <span className="muted text-xs">{t("agent.settings.runtimeHint")}</span>
-      </div>
+      </div>}
       {setRuntime.data?.warning && (
         <p className="text-xs" style={{ color: "var(--warning, #b45309)", margin: "0 0 8px" }}>
           {setRuntime.data.warning}
@@ -334,7 +371,7 @@ function AgentSettingsGeneral({ agent, editable }: { agent: Agent; editable: boo
         <span className="text-sm">{t("agent.settings.model")}</span>
         {models.length > 0 ? (
           <select
-            key={`model:${agent.model}`}
+            key={`model:${agent.model}:${settled(setModel)}`}
             defaultValue={agent.model || ""}
             disabled={!editable || setModel.isPending}
             onChange={(e) => {
@@ -354,7 +391,7 @@ function AgentSettingsGeneral({ agent, editable }: { agent: Agent; editable: boo
           </select>
         ) : (
           <input
-            key={`model:${agent.model}`}
+            key={`model:${agent.model}:${settled(setModel)}`}
             defaultValue={agent.model}
             placeholder={t("agent.settings.modelPlaceholder")}
             disabled={!editable || setModel.isPending}
@@ -374,7 +411,7 @@ function AgentSettingsGeneral({ agent, editable }: { agent: Agent; editable: boo
         <div style={row}>
           <span className="text-sm">{t("agent.settings.effort")}</span>
           <select
-            key={`effort:${agent.effort}`}
+            key={`effort:${agent.effort}:${settled(setEffort)}`}
             defaultValue={agent.effort || ""}
             disabled={!editable || setEffort.isPending}
             onChange={(e) => {
@@ -394,7 +431,7 @@ function AgentSettingsGeneral({ agent, editable }: { agent: Agent; editable: boo
       <div style={{ ...row, borderBottom: "none" }}>
         <span className="text-sm">{t("agent.settings.maxTurns")}</span>
         <input
-          key={`turns:${agent.max_turns}`}
+          key={`turns:${agent.max_turns}:${settled(setMaxTurns)}`}
           type="number"
           min={0}
           defaultValue={agent.max_turns || ""}
@@ -409,13 +446,15 @@ function AgentSettingsGeneral({ agent, editable }: { agent: Agent; editable: boo
         />
         <span className="muted text-xs">{t("agent.settings.maxTurnsHint")}</span>
       </div>
+      <Refused<unknown> of={[setRuntime, setModel, setEffort, setMaxTurns]} className="text-xs mb-3" />
     </div>
     {/* The voices it writes in, per occasion (#471) — beside how it thinks,
         before where it works. */}
-    <AgentVoices agent={agent} editable={editable} />
+    <AgentVoices agent={agent} editable={operable} />
     <div className="card mb-4" style={{ maxWidth: 760, padding: "14px 18px 4px" }}>
       <div className="text-sm font-medium mb-1">{t("agent.settings.group.workplace")}</div>
       <p className="muted text-xs mt-0 mb-2">{t("agent.settings.group.workplaceHint")}</p>
+      {!personal && <>
       <div style={row}>
         <span className="text-sm">{t("agent.settings.sandboxImage")}</span>
         {/* An own image of the organisation is a valid value (spec/16),
@@ -532,6 +571,7 @@ function AgentSettingsGeneral({ agent, editable }: { agent: Agent; editable: boo
           )}
         </span>
       </div>
+      </>}
       <div style={{ ...row, borderBottom: "none" }}>
         <span className="text-sm">{t("agent.settings.warmSandbox")}</span>
         <label className="flex items-center gap-2 text-sm">
@@ -545,6 +585,7 @@ function AgentSettingsGeneral({ agent, editable }: { agent: Agent; editable: boo
         </label>
         <span className="muted text-xs">{t("agent.settings.warmHint")}</span>
       </div>
+      <Refused<unknown> of={[setSandboxImage, setRunnerTags, setWarmSandbox]} className="text-xs mb-3" />
     </div>
     <div className="card mb-4" style={{ maxWidth: 760, padding: "14px 18px 4px" }}>
       <div className="text-sm font-medium mb-1">{t("agent.settings.group.oversight")}</div>
@@ -552,9 +593,9 @@ function AgentSettingsGeneral({ agent, editable }: { agent: Agent; editable: boo
       <div style={row}>
         <span className="text-sm">{t("agent.settings.recordingLevel")}</span>
         <select
-          key={`reclvl:${agent.recording_level}`}
+          key={`reclvl:${agent.recording_level}:${settled(setRecordingLevel)}`}
           defaultValue={agent.recording_level || ""}
-          disabled={!editable || setRecordingLevel.isPending}
+          disabled={!operable || setRecordingLevel.isPending}
           onChange={(e) => {
             if (e.target.value !== (agent.recording_level || "")) setRecordingLevel.mutate(e.target.value);
           }}
@@ -569,14 +610,14 @@ function AgentSettingsGeneral({ agent, editable }: { agent: Agent; editable: boo
       <div style={row}>
         <span className="text-sm">{t("agent.settings.recordingRetention")}</span>
         <input
-          key={`recret:${agent.recording_retention_days ?? ""}`}
+          key={`recret:${agent.recording_retention_days ?? ""}:${settled(setRecordingRetention)}`}
           type="number"
           min={0}
           placeholder={t("agent.settings.recordingInherit")}
           defaultValue={agent.recording_retention_days ?? ""}
           className="mono"
           style={{ width: 90 }}
-          disabled={!editable || setRecordingRetention.isPending}
+          disabled={!operable || setRecordingRetention.isPending}
           onBlur={(e) => {
             const roh = e.target.value.trim();
             const wert = roh === "" ? null : Number(roh);
@@ -589,7 +630,7 @@ function AgentSettingsGeneral({ agent, editable }: { agent: Agent; editable: boo
         <span className="text-sm">{t("agent.settings.budget")}</span>
         <div className="flex gap-2">
           <input
-            key={`budget:${agent.budget_usd}`}
+            key={`budget:${agent.budget_usd}:${settled(setBudget)}`}
             type="number"
             min={0}
             step="0.01"
@@ -619,6 +660,7 @@ function AgentSettingsGeneral({ agent, editable }: { agent: Agent; editable: boo
         </div>
         <span className="muted text-xs">{t("agent.settings.budgetHint")}</span>
       </div>
+      <Refused<unknown> of={[setRecordingLevel, setRecordingRetention, setBudget]} />
       <div style={{ ...row, borderBottom: "none" }}>
         <span className="text-sm">{t("agent.settings.diagnostics")}</span>
         <a
@@ -630,11 +672,10 @@ function AgentSettingsGeneral({ agent, editable }: { agent: Agent; editable: boo
         </a>
         <span className="muted text-xs">{t("agent.settings.diagnosticsHint")}</span>
       </div>
-      {!editable && (
+      {!operable && (
         <p className="muted text-xs mt-2">{t("agent.settings.readOnly")}</p>
       )}
-      {anyError && <p className="danger-text text-xs mt-2">{String(anyError.error)}</p>}
-      {editable && (
+      {operable && (
         <div style={{ marginTop: 24, paddingTop: 14, borderTop: "0.5px solid var(--border)" }}>
           <p className="text-xs muted mb-2">{t("agent.settings.dangerZone")}</p>
           {!confirmDelete ? (

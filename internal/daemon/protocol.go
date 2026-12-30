@@ -6,6 +6,7 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
+	"time"
 )
 
 // Message is the envelope for both directions (JSON over WebSocket).
@@ -37,6 +38,12 @@ const (
 	TypeUsageReport  = "usage_report"
 	TypeKill         = "kill"
 	TypeSleep        = "sleep"
+	// TypeRequestBrowser/TypeBrowserReply: the live browser (#887) — a picture
+	// of the page the agent has open, holding the agent's browser actions, and
+	// a person's input. An older daemon does not know the request and stays
+	// silent; the control plane reads that as "cannot be watched".
+	TypeRequestBrowser = "request_browser"
+	TypeBrowserReply   = "browser_reply"
 )
 
 // Daemon → control plane.
@@ -71,6 +78,10 @@ const (
 	// — without this route it rebuilds apt in its own home (spec/16, #106).
 	TypeRequestTool = "request_tool"
 	TypeInjectTool  = "inject_tool"
+	// TypeRequestRoutine/TypeInjectRoutine: what an agent repeats on its own
+	// account (covey/repeat, repeating and stop_repeating, #957).
+	TypeRequestRoutine = "request_routine"
+	TypeInjectRoutine  = "inject_routine"
 	// TypeRequestPlatformAction/TypeInjectPlatformAction: a target-system
 	// action that runs in the control plane rather than in the sandbox,
 	// because its credential belongs to the installation and reaches beyond
@@ -79,6 +90,24 @@ const (
 	TypeInjectPlatformAction  = "inject_platform_action"
 	// #nosec G101 — the name of a message kind, not a secret.
 	TypeRequestSecret = "request_secret"
+	// TypeRequestLogin/TypeInjectLogin: the login of the site the agent's
+	// browser is on (#961).
+	TypeRequestLogin = "request_login"
+	TypeInjectLogin  = "inject_login"
+	// TypeRequestDetails/TypeInjectDetails: the details of the person the task
+	// is for, for the form that is open (#962).
+	TypeRequestDetails = "request_details"
+	TypeInjectDetails  = "inject_details"
+	// TypeRequestSessions/TypeInjectSessions: what keeps the agent signed in,
+	// for a browser that starts. TypeKeepSessions: what has changed of it (#980).
+	TypeRequestSessions = "request_sessions"
+	TypeInjectSessions  = "inject_sessions"
+	TypeKeepSessions    = "keep_sessions"
+	// TypeRequestPurchase/TypeInjectCard: a card for the purchase at the
+	// checkout the browser is on. TypePurchaseDone: how it went (#983).
+	TypeRequestPurchase = "request_purchase"
+	TypeInjectCard      = "inject_card"
+	TypePurchaseDone    = "purchase_done"
 )
 
 // Control plane → daemon (answers to request_create_task / request_hiring).
@@ -88,6 +117,7 @@ const (
 )
 
 type InjectConfig struct {
+	AgentSlug    string   `json:"agent_slug,omitempty"`
 	SystemPrompt string   `json:"system_prompt"`
 	Runtime      string   `json:"runtime"`
 	Model        string   `json:"model,omitempty"`  // empty = runtime default
@@ -153,6 +183,13 @@ type InjectCredentials struct {
 	// plane knows the credential type (from the secret's name). If it is empty,
 	// the daemon guesses from the token prefix (backwards compatibility).
 	EnvVar string `json:"env_var,omitempty"`
+	// Models are the model ids the SEAT says its endpoint serves, where the
+	// seat names an endpoint of its own (#859) — first is the default. Only on
+	// the LLM credential, beside BaseURL: the token, the address it is valid
+	// at and what is served there are one fact about one contract, and they
+	// travel together so a sandbox can never hold the token of one seat and
+	// the address of another. Empty = the engine's own declaration applies.
+	Models []string `json:"models,omitempty"`
 }
 
 // ApprovalDecision is the central policy decision on an action: approved
@@ -271,6 +308,8 @@ type Blocked struct {
 	// Reply is what the run wrote before its status line (#650). Empty from
 	// a daemon that predates it.
 	Reply string `json:"reply,omitempty"`
+	// Suggestions are short answers offered beside the question (#903).
+	Suggestions []string `json:"suggestions,omitempty"`
 }
 
 // TaskDone closes a task. Status "incomplete" is the special case of a run cut
@@ -404,10 +443,46 @@ type RequestCreateTask struct {
 	Title     string `json:"title"`
 	Body      string `json:"body"`
 	Priority  int    `json:"priority,omitempty"`
+	// At puts the task off (covey/follow_up, #956), in the agent's own words:
+	// a point in time or a distance ("3d"). The control plane reads it, whose
+	// clock decides.
+	At string `json:"at,omitempty"`
 	// ApprovalID is the approval the daemon's guard-rail check consumed for
 	// this request, if a rule required one. The control plane checks the rule
 	// again itself and accepts the request only with that approval (#703).
 	ApprovalID string `json:"approval_id,omitempty"`
+}
+
+// RequestRoutine/InjectRoutine are the meta actions around what an agent
+// repeats (#957): Action "set" (a new one, or a change to the one of that
+// title), "list" and "stop". Setting one goes through the guard rails like
+// creating a task, whose subject it shares.
+type RequestRoutine struct {
+	RequestID string `json:"request_id"`
+	TaskID    string `json:"task_id,omitempty"`
+	Action    string `json:"action"`
+	Title     string `json:"title,omitempty"`
+	Body      string `json:"body,omitempty"`
+	// Every is the rhythm in the agent's words; the control plane reads it.
+	Every string `json:"every,omitempty"`
+	// ApprovalID as in RequestCreateTask (#703).
+	ApprovalID string `json:"approval_id,omitempty"`
+}
+
+// Routine is one of them as the agent sees it.
+type Routine struct {
+	Title string `json:"title"`
+	Body  string `json:"body,omitempty"`
+	Every string `json:"every"`
+	Next  string `json:"next"`
+}
+
+type InjectRoutine struct {
+	RequestID string `json:"request_id"`
+	OK        bool   `json:"ok"`
+	Error     string `json:"error,omitempty"`
+	// Routines: the one that was set, or all of the list.
+	Routines []Routine `json:"routines,omitempty"`
 }
 
 // RequestTool/InjectTool are the meta action covey/request_tool: "I am missing
@@ -461,6 +536,7 @@ type InjectCreateTask struct {
 	Error     string `json:"error,omitempty"`
 	TaskID    string `json:"task_id,omitempty"` // the created task
 	Agent     string `json:"agent,omitempty"`   // resolved target agent (slug)
+	At        string `json:"at,omitempty"`      // when a task that was put off starts
 	// Notice is something the delegating agent should know about a task that
 	// was created all the same — that its colleague is stopped, say (#556).
 	Notice string `json:"notice,omitempty"`
@@ -701,4 +777,68 @@ type UsageReport struct {
 	Supported bool   `json:"supported"`
 	Usage     Usage  `json:"usage"`
 	Error     string `json:"error,omitempty"`
+}
+
+// What a RequestBrowser asks for.
+const (
+	BrowserOpFrame = "frame"
+	BrowserOpHold  = "hold"
+	BrowserOpFree  = "free"
+	BrowserOpInput = "input"
+	// BrowserOpKeep: the person who holds the browser signed in on the open
+	// page and lets the agent stay. BrowserOpDrop signs it out of Site (#980).
+	BrowserOpKeep = "keep"
+	BrowserOpDrop = "drop"
+)
+
+// What a BrowserReply finds.
+const (
+	BrowserOpen        = "open"
+	BrowserNone        = "none"        // no page is open
+	BrowserBusy        = "busy"        // open, but not drawable right now
+	BrowserUnsupported = "unsupported" // the installed plugin cannot be watched
+)
+
+// RequestBrowser asks a sandbox about its open browser (livebrowser.go).
+type RequestBrowser struct {
+	RequestID string `json:"request_id"`
+	Op        string `json:"op"`
+	// MaxWidth bounds the picture (op frame).
+	MaxWidth int `json:"max_width,omitempty"`
+	// The size of the window the page is watched in, in CSS pixels, and its
+	// device pixels per CSS pixel (op frame). The page takes that size while it
+	// is asked for; 0 leaves it as it is.
+	FitWidth  int     `json:"fit_width,omitempty"`
+	FitHeight int     `json:"fit_height,omitempty"`
+	FitScale  float64 `json:"fit_scale,omitempty"`
+	// HoldSecs is how long the agent's browser actions wait (op hold). It ends
+	// by itself; the control plane renews it while a person holds the browser.
+	HoldSecs int `json:"hold_secs,omitempty"`
+	// Input is one act of a person on the page (op input). It may contain what
+	// they typed: it is carried out and neither logged nor recorded.
+	Input map[string]any `json:"input,omitempty"`
+	// Site is what op drop signs out of.
+	Site string `json:"site,omitempty"`
+}
+
+type BrowserReply struct {
+	RequestID string         `json:"request_id"`
+	State     string         `json:"state"`
+	Error     string         `json:"error,omitempty"`
+	Image     []byte         `json:"image,omitempty"` // JPEG; passed on, never stored
+	Page      map[string]any `json:"page,omitempty"`
+	Steps     []LiveStep     `json:"steps,omitempty"`
+	// Sessions is what op free found changed and op keep keeps, Site the site
+	// of op keep.
+	Sessions Sessions `json:"sessions,omitempty"`
+	Site     string   `json:"site,omitempty"`
+}
+
+// LiveStep is one browser action of the agent on the open page: what and
+// where, not with which text.
+type LiveStep struct {
+	Action string    `json:"action"`
+	Target string    `json:"target,omitempty"`
+	State  string    `json:"state"` // run | ok | failed
+	At     time.Time `json:"at"`
 }

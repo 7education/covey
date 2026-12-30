@@ -63,9 +63,10 @@ The platform, not the prompt, decides what an agent may reach:
 | 🔑 **Secrets broker** | No long-lived secret enters a sandbox. Access is brokered per run, short-lived and scoped. |
 | 🎥 **Recording, cost, kill switch** | Every run is recorded, with screenshots. Cost is counted per agent and model. One button stops every agent in the organisation. |
 | 🔌 **Target systems as plugins** | Jira, Confluence, GitLab, GitHub, Zammad, Zendesk, Salesforce, Microsoft 365, Teams, SharePoint, Nextcloud, Kubernetes, email, browser and MCP. Each is a separate module built on a [public SDK](https://github.com/benjaminLedel/covey-plugin-sdk). |
-| ⚙️ **Swappable engines** | Claude Code, Codex, SevenCode and educa AI behind one daemon protocol, chosen per agent. |
+| ⚙️ **Swappable engines** | Claude Code, Codex, SevenCode and Seven AI behind one daemon protocol, chosen per agent. |
 | 🧠 **Memory you can read** | A wiki of linked Markdown pages with a pgvector index. You can read and correct it by hand. |
-| 📱 **Desktop and mobile app** | Mac, Windows, iPhone and Android, paired by QR code. You get a notification when an agent asks something. |
+| 📱 **Desktop and mobile app** | Mac, Windows, iPhone and Android, paired by QR code. You get a notification when an agent asks something. On a Mac you can share folders with an agent or let it work on your own computer. |
+| 🏠 **A personal workspace** | Every account also has a small space of its own with an assistant and up to three agents. The operator pays for the models and sets a monthly limit. |
 | 📦 **One binary** | The frontend and the migrations are compiled in. Run `covey serve` with PostgreSQL next to it. |
 
 **Status:** usable and young. The first release was in August 2026. [app.covey.work](https://app.covey.work) runs `main` and is redeployed on every push.
@@ -76,12 +77,12 @@ The platform, not the prompt, decides what an agent may reach:
 |---|---|
 | ![The team](docs/assets/shots/team.jpg) | ![A conversation with an agent](docs/assets/shots/thread.jpg) |
 | **Team:** everyone who works for you, and what is waiting for your decision. | **Conversation:** talk to an agent, answer its questions and approve its actions in one place. |
-| ![The office](docs/assets/shots/office.jpg) | ![Agent overview](docs/assets/shots/agents.jpg) |
-| **Office:** every room is a department, every desk a workplace. A glowing desk means a task is running there. | **Workforce:** state, engine and budget of every agent. Above them are the applications waiting to be hired. |
-| ![An agent's backlog](docs/assets/shots/backlog.jpg) | ![Org chart](docs/assets/shots/org.jpg) |
-| **Backlog:** tasks as first-class objects on a board with your own columns. | **Org chart:** humans and agents in one structure. |
-| ![An agent's memory](docs/assets/shots/memory.jpg) | ![Cost and tokens](docs/assets/shots/costs.jpg) |
-| **Memory:** what the agent has learned, readable and editable. | **Cost:** spend over time, per agent and per model. |
+| ![Agent overview](docs/assets/shots/agents.jpg) | ![An agent's backlog](docs/assets/shots/backlog.jpg) |
+| **Workforce:** state, engine and budget of every agent. Above them are the applications waiting to be hired. | **Backlog:** tasks as first-class objects on a board with your own columns. |
+| ![Org chart](docs/assets/shots/org.jpg) | ![An agent's memory](docs/assets/shots/memory.jpg) |
+| **Org chart:** humans and agents in one structure. | **Memory:** what the agent has learned, readable and editable. |
+| ![Cost and tokens](docs/assets/shots/costs.jpg) | |
+| **Cost:** spend over time, per agent and per model. | |
 
 ## How it works
 
@@ -129,7 +130,7 @@ It installs `covey` (the server), `covey-runner` (sandboxes on another host) or 
 
 Issues, questions and pull requests are welcome. Issues labelled [good first issue](https://github.com/benjaminLedel/covey/labels/good%20first%20issue) are a good place to start.
 
-**Set up** (Go 1.26+, Node 22+, Docker):
+**Set up** (Go 1.27+, Node 22+, Docker):
 
 ```bash
 make dev-db       # Postgres with pgvector on port 5433
@@ -173,7 +174,7 @@ The rest is in [`CONTRIBUTING.md`](CONTRIBUTING.md). For security issues, please
 The documentation is published at **[covey.work/docs](https://covey.work/docs)**. Its source is [`docs/`](docs/), so it can be changed by pull request.
 
 - [Quickstart](docs/en/getting-started/quickstart.md) and [your first agent](docs/en/getting-started/first-agent.md)
-- [Engines](docs/en/concepts/runtimes.md): what Claude Code, Codex, SevenCode and educa AI each need
+- [Engines](docs/en/concepts/runtimes.md): what Claude Code, Codex, SevenCode and Seven AI each need
 - Integrations: [GitLab](docs/en/integrations/gitlab.md), [GitHub](docs/en/integrations/github.md), [Jira](docs/en/integrations/jira.md), [Zammad](docs/en/integrations/zammad.md), [Teams](docs/en/integrations/teams.md), [and more](docs/en/integrations/)
 - Operations: [deployment](docs/en/operations/deployment.md), [upgrades](docs/en/operations/upgrade.md), [runners](docs/en/operations/runner.md), [workplaces](docs/en/operations/workplaces.md), [the app](docs/en/operations/apps.md)
 

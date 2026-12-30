@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -58,6 +59,9 @@ type chatEntry struct {
 	/* Die eigene Kennung des Eintrags — die Aufgabe, wenn es eine gibt, sonst
 	   die Nachricht. Die Oberfläche gruppiert danach. */
 	ID uuid.UUID `json:"id"`
+	// The message itself, which a report names (#1033); ID is the task's
+	// where there is one.
+	MessageID uuid.UUID `json:"message_id"`
 	/* Die Aufgabe, falls daraus Arbeit wurde. Fehlt bei einer Nachricht, die
 	   der Agent einfach beantwortet hat — und das ist der ganze Punkt von
 	   #302: Nicht jede Zeile hat einen Vorgang. */
@@ -84,6 +88,22 @@ type chatEntry struct {
 	// The files the message carries (#586), fetched through
 	// /api/v1/chat/attachments/{id}.
 	Attachments []chat.Attachment `json:"attachments,omitempty"`
+	// The short answers the agent offers beside its question (#903).
+	Suggestions []string `json:"suggestions,omitempty"`
+	// Browser: the question asks for a person at the agent's browser (#959).
+	Browser bool `json:"browser,omitempty"`
+	// Login: the question asks for a login for this site (#961).
+	Login string `json:"login,omitempty"`
+	// Details: it asks for the details of this person, "site/field,field"
+	// (#962).
+	Details    string `json:"details,omitempty"`
+	DetailsFor string `json:"details_for,omitempty"`
+	// Connect: it asks for an account of this person at the named provider
+	// (#985).
+	Connect    string `json:"connect,omitempty"`
+	ConnectFor string `json:"connect_for,omitempty"`
+	// Notices: the agent wrote this because it noticed these (#986).
+	Notices []chat.NoticeRef `json:"notices,omitempty"`
 }
 
 // entwurfKurz is a drafted colleague as the thread shows it: enough to
@@ -212,6 +232,9 @@ func (s *Server) handleThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.kartenAnhaengen(r, msgs)
+		if begriff == "" {
+			s.suggestOnOpen(r.Context(), convID, id, p.Email, msgs)
+		}
 		for _, m := range msgs {
 			out.Entries = append(out.Entries, alsEintrag(m, p.Email))
 		}
@@ -278,9 +301,9 @@ alsEintrag is a message of the conversation as a line of the old thread.
 */
 func alsEintrag(m chat.Message, email string) chatEntry {
 	e := chatEntry{
-		ID: m.ID, TaskID: m.TaskID, TaskTitle: m.TaskTitle, TaskState: m.TaskState,
+		ID: m.ID, MessageID: m.ID, TaskID: m.TaskID, TaskTitle: m.TaskTitle, TaskState: m.TaskState,
 		Text: m.Text, At: m.CreatedAt, Author: "agent", Kind: "answer",
-		Attachments: m.Attachments,
+		Attachments: m.Attachments, Suggestions: m.Suggestions, Notices: chat.NoticesIn(m.Meta),
 	}
 	if m.TaskID != nil {
 		e.ID = *m.TaskID
@@ -294,7 +317,9 @@ func alsEintrag(m chat.Message, email string) chatEntry {
 			e.Text, e.Said = m.Report, m.Text
 		}
 	case m.Kind == chat.MessageQuestion:
-		e.Kind = "question"
+		e.Kind, e.Browser, e.Login = "question", m.Meta[chat.MetaBrowser] != "", m.Meta[chat.MetaLogin]
+		e.Details, e.DetailsFor = m.Meta[chat.MetaDetails], m.Meta[chat.MetaDetailsFor]
+		e.Connect, e.ConnectFor = m.Meta[chat.MetaConnect], m.Meta[chat.MetaConnectFor]
 	case m.Kind == chat.MessageConfigProposal:
 		// A client that does not know the kind shows Text, the proposal's
 		// title and rationale (#491).
@@ -384,6 +409,7 @@ func (s *Server) offeneVorgaenge(ctx context.Context, agentID uuid.UUID, leser *
 		   FROM backlog_tasks
 		  WHERE agent_id=$1 AND archived_at IS NULL
 		    AND state IN ('open','in_progress','blocked')
+		    AND (not_before IS NULL OR not_before <= now())
 		  ORDER BY CASE state WHEN 'in_progress' THEN 0 WHEN 'blocked' THEN 1 ELSE 2 END,
 		           created_at
 		  LIMIT $2`, agentID, threadTasks)
@@ -550,7 +576,7 @@ func (s *Server) handleChatMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principalFrom(r)
-	if !s.teamSurfaceAn(w, r) || !s.erreicht(w, r, id) || s.gestoppt(w, r, id) {
+	if !s.erreicht(w, r, id) || s.gestoppt(w, r, id) {
 		return
 	}
 	// JSON as always, or a form with files (#586).
@@ -578,7 +604,7 @@ func (s *Server) handleChatMessage(w http.ResponseWriter, r *http.Request) {
 		mapErr(w, err)
 		return
 	}
-	a, err := s.annehmen(r.Context(), conv, sprecherVon(p), text, nil, nil, langFrom(r), files)
+	a, err := s.annehmen(r.Context(), conv, sprecherVon(p), text, nil, mitZone(nil, r), langFrom(r), files)
 	if err != nil {
 		writeChatErr(w, err)
 		return
@@ -601,22 +627,6 @@ func (s *Server) handleChatMessage(w http.ResponseWriter, r *http.Request) {
 		task = a.tasks[0]
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"message": alt, "task": task, "answered": false})
-}
-
-// teamSurfaceAn refuses a message while the organisation has not turned the
-// team surface on (#328). Checked here and not only in the interface, since
-// the interface is not the only client of these endpoints.
-func (s *Server) teamSurfaceAn(w http.ResponseWriter, r *http.Request) bool {
-	on, err := s.Chat.TeamSurface(r.Context(), principalFrom(r).OrgID)
-	if err != nil {
-		mapErr(w, err)
-		return false
-	}
-	if !on {
-		writeErr(w, http.StatusForbidden, "the team surface is not enabled for this organisation")
-		return false
-	}
-	return true
 }
 
 // sprecher is who wrote a message, with what the triage needs of them.
@@ -682,12 +692,26 @@ func (s *Server) annehmen(ctx context.Context, conv chat.Conversation, wer sprec
 	   open for good. */
 	frage := s.offeneFrage(ctx, conv, agenten, replyTo)
 	triage := false
-	if len(agenten) > 0 && frage == nil {
+	if len(agenten) > 0 {
 		mode, err := s.Chat.Mode(ctx, conv.OrgID)
 		if err != nil {
 			return out, err
 		}
 		triage = mode == chat.TriageOn
+	}
+	/* Under an open question a plain message is not always its answer (#902):
+	   "what is the difference?" and "can you also reorder the cards?" went to the
+	   waiting run as if they were, and woke a sandbox for nothing. With the
+	   triage on, it decides — and triageLauf keeps the promise of #638: the
+	   person's own words, and the question when the turn fails. A reply to
+	   the question itself says what it is, a message with files is no
+	   matter for a turn that cannot open them, and the People department
+	   works every message (entscheidungFuer): those answer directly. */
+	if frage != nil && (replyTo != nil || len(files) > 0 || s.istPeople(ctx, frage.agent)) {
+		triage = false
+	}
+	if triage {
+		frage = nil
 	}
 	msg := chat.Message{
 		ID: uuid.New(), ConversationID: conv.ID, AuthorKind: chat.MemberHuman, AuthorID: &wer.id,
@@ -727,17 +751,12 @@ func (s *Server) annehmen(ctx context.Context, conv chat.Conversation, wer sprec
 		return out, nil
 	}
 	if frage != nil {
-		if _, err := s.Backlog.AddNote(ctx, frage.task, "human:"+wer.email, text); err != nil {
+		t, err := s.frageBeantworten(ctx, *frage, msg, wer.email)
+		if err != nil {
 			return out, err
 		}
-		t, err := s.Backlog.Answer(ctx, frage.task, wer.email, msg.ForAgent())
-		switch {
-		case err == nil:
-			out.tasks = append(out.tasks, t)
-		case errors.Is(err, backlog.ErrInvalidTransition):
-			// Answered a moment ago by somebody else — the note stands.
-		default:
-			return out, err
+		if t != nil {
+			out.tasks = append(out.tasks, *t)
 		}
 		s.chatEreignis(conv.OrgID, frage.agent, conv.ID, "task", nil)
 		return out, nil
@@ -780,6 +799,31 @@ func (s *Server) annehmen(ctx context.Context, conv chat.Conversation, wer sprec
 // question message in the conversation, and the agent it belongs to.
 type offeneFrageRef struct {
 	task, message, agent uuid.UUID
+}
+
+// frageBeantworten resumes the parked task with the person's own words, and
+// notes them on it. Nil without an error: somebody else answered a moment ago,
+// and the note stands.
+func (s *Server) frageBeantworten(ctx context.Context, f offeneFrageRef, msg chat.Message, email string) (*backlog.Task, error) {
+	if err := s.Backlog.Spoke(ctx, f.task, writer(msg)); err != nil {
+		return nil, err
+	}
+	if _, err := s.Backlog.AddNote(ctx, f.task, "human:"+email, msg.Text); err != nil {
+		return nil, err
+	}
+	t, err := s.Backlog.Answer(ctx, f.task, email, msg.ForAgent())
+	switch {
+	case err == nil:
+		return &t, nil
+	case errors.Is(err, backlog.ErrInvalidTransition):
+		return nil, nil
+	}
+	return nil, err
+}
+
+func (s *Server) istPeople(ctx context.Context, agentID uuid.UUID) bool {
+	a, err := s.Registry.Get(ctx, agentID)
+	return err == nil && a.Slug == peopleSlug
 }
 
 /*
@@ -865,8 +909,29 @@ func (s *Server) triageLauf(conv chat.Conversation, agenten []uuid.UUID, msg cha
 	}
 	var ereignisse []ereignis
 	zustand := chat.StateDone
+	// The question this message may answer (#902); a reply to anything else
+	// answers none.
+	var frage *offeneFrageRef
+	if msg.ReplyTo == nil {
+		frage = s.offeneFrage(ctx, conv, agenten, nil)
+	}
 	for _, agentID := range agenten {
 		entscheidung, offen, grund := s.triagieren(ctx, conv, agentID, msg, wer)
+		/* The answer goes to the waiting task in the person's words, not in
+		   the model's — also when no model decided: under a question, an
+		   answer is what a message most likely is, and never a second task. */
+		if frage != nil && (grund != "" ||
+			entscheidung.Aktion == chat.AktionNotiz && offen[entscheidung.Aufgabe] == frage.task) {
+			daten, err := s.antwortAnFrage(ctx, conv, *frage, msg, entscheidung, wer.Email)
+			if err != nil {
+				s.Log.Error("the answer to an open question was not applied", "agent", agentID, "message", msg.ID, "err", err)
+				zustand = chat.StateFailed
+				ereignisse = append(ereignisse, ereignis{agentID, "failed", nil})
+				continue
+			}
+			ereignisse = append(ereignisse, ereignis{agentID, "noted", daten})
+			continue
+		}
 		if a, err := s.Registry.Get(ctx, agentID); err == nil {
 			entscheidung = entscheidungFuer(a.Slug, entscheidung)
 		}
@@ -894,7 +959,35 @@ func (s *Server) triageLauf(conv chat.Conversation, agenten []uuid.UUID, msg cha
 	}
 	for _, e := range ereignisse {
 		s.chatEreignis(conv.OrgID, e.agentID, conv.ID, e.zustand, e.daten)
+		if e.zustand == "answered" && !chat.SaidInCall(msg) {
+			s.suggestNext(ctx, conv.ID, e.agentID, wer.Email)
+		}
 	}
+}
+
+// antwortAnFrage applies the decision "this answers the open question" (#902):
+// the task resumes, the message is marked as its answer, and what the agent
+// says to it stands in the conversation.
+func (s *Server) antwortAnFrage(ctx context.Context, conv chat.Conversation, f offeneFrageRef, msg chat.Message, e chat.Entscheidung, email string) (map[string]string, error) {
+	t, err := s.frageBeantworten(ctx, f, msg, email)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Chat.MarkAnswer(ctx, msg.ID, f.task, f.message); err != nil {
+		return nil, err
+	}
+	daten := map[string]string{"task_id": f.task.String(), "woken": strconv.FormatBool(t != nil)}
+	if antwort := strings.TrimSpace(e.Antwort); antwort != "" {
+		if _, _, err := s.Chat.Post(ctx, chat.Message{
+			ConversationID: conv.ID, AuthorKind: chat.MemberAgent, AuthorID: &f.agent,
+			Text: antwort, TaskID: &f.task, ReplyTo: &msg.ID, Meta: e.AnswerMeta(),
+		}); err != nil {
+			s.Log.Warn("chat: the reply to an answer was not written", "agent", f.agent, "err", err)
+		} else {
+			daten["answered"] = "true"
+		}
+	}
+	return daten, nil
 }
 
 /*
@@ -946,6 +1039,9 @@ func (s *Server) entscheidungAnwenden(
 			   der Nachricht gemacht hat, damit der Lauf sie versteht — nicht
 			   das, was jemand gesagt hat. Das Gesagte steht schon als
 			   Nachricht im Gespräch. */
+			if err := s.Backlog.Spoke(ctx, ziel, writer(msg)); err != nil {
+				return "", nil, err
+			}
 			if _, err := s.Backlog.AddNote(ctx, ziel, "triage:"+email, entscheidung.Text); err != nil {
 				return "", nil, err
 			}
@@ -984,6 +1080,16 @@ func (s *Server) entscheidungAnwenden(
 		return "answered", nil, nil
 	}
 
+	if entscheidung.Wiederholt != "" && strings.TrimSpace(entscheidung.Text) != "" {
+		if ok, err := s.wiederholen(ctx, conv, agentID, msg, entscheidung, email); err != nil {
+			return "", nil, err
+		} else if ok {
+			return "answered", nil, nil
+		}
+		// Not said: the run says itself what it set up.
+		entscheidung.Text = ""
+	}
+
 	t, err := s.aufgabeAusNachricht(ctx, conv, agentID, msg, entscheidung, msg.ForAgent(), email, lang, false)
 	if err != nil {
 		return "", nil, err
@@ -1001,6 +1107,67 @@ func (s *Server) entscheidungAnwenden(
 		}
 	}
 	return "task", map[string]string{"task_id": t.ID.String()}, nil
+}
+
+// zoneHeader names the client's time zone, as parseZone reads it.
+const zoneHeader = "X-Covey-Zone"
+
+// mitZone adds the client's zone to what a message keeps, where it names a
+// valid one.
+func mitZone(meta map[string]string, r *http.Request) map[string]string {
+	z := r.Header.Get(zoneHeader)
+	if z == "" || len(z) > 64 {
+		return meta
+	}
+	if _, _, err := parseZone(z); err != nil {
+		return meta
+	}
+	out := map[string]string{chat.MetaZone: z}
+	for k, v := range meta {
+		out[k] = v
+	}
+	return out
+}
+
+// uhrVon is the clock of the person who wrote the message; the server's where
+// the client named no zone.
+func uhrVon(msg chat.Message) time.Time {
+	return backlog.ClockIn(time.Now(), msg.Meta[chat.MetaZone])
+}
+
+// wiederholen sets up what a message asks for again and again (#957), and says
+// so. False where that cannot be done as decided — a rhythm nobody can read, or
+// too many already: then the message becomes a task, whose run sees the
+// person's words and sorts it out. The People department takes briefs only.
+func (s *Server) wiederholen(ctx context.Context, conv chat.Conversation, agentID uuid.UUID, msg chat.Message, e chat.Entscheidung, email string) (bool, error) {
+	if a, err := s.Registry.Get(ctx, agentID); err != nil || a.Slug == peopleSlug {
+		return false, nil
+	}
+	body := strings.TrimSpace(e.Rumpf)
+	if said := strings.TrimSpace(msg.ForAgent()); said != "" {
+		body += "\n\nWhat was asked for, word for word: " + said
+	}
+	_, err := s.Backlog.SetRoutine(ctx, backlog.Routine{
+		OrgID: conv.OrgID, AgentID: agentID, ConversationID: &conv.ID,
+		Title: e.Titel, Body: body, Rhythm: e.Wiederholt, Zone: msg.Meta[chat.MetaZone], CreatedBy: "chat:" + email, RequestedBy: writer(msg),
+	}, time.Now())
+	if err != nil {
+		s.Log.Warn("triage: nothing recurring was set up — the message becomes a task", "agent", agentID, "err", err)
+		return false, nil
+	}
+	_, _, err = s.Chat.Post(ctx, chat.Message{
+		ConversationID: conv.ID, AuthorKind: chat.MemberAgent, AuthorID: &agentID,
+		Text: e.Text, ReplyTo: &msg.ID, Meta: e.AnswerMeta(),
+	})
+	return err == nil, err
+}
+
+// writer is the person who wrote a message, nil where an agent did.
+func writer(msg chat.Message) *uuid.UUID {
+	if msg.AuthorKind != chat.MemberHuman {
+		return nil
+	}
+	return msg.AuthorID
 }
 
 /*
@@ -1044,12 +1211,27 @@ func (s *Server) aufgabeAusNachricht(
 	   what came before. The last part of the conversation goes into the
 	   body, the message itself excepted — it is the task. */
 	rumpf += s.gespraechFuerLauf(ctx, conv.ID, agentID, msg.ID)
+	/* For later (#956). A moment that cannot be read is no reason to lose the
+	   work: it starts now, and the run, which sees the person's words and
+	   their clock, puts it off itself. */
+	jetzt := uhrVon(msg)
+	if msg.Meta[chat.MetaZone] != "" {
+		rumpf += "\n\n(Written on " + jetzt.Format("Monday, 2006-01-02 15:04 (-07:00)") + ", the person's time.)"
+	}
+	var wann *time.Time
+	if entscheidung.Wann != "" && !antwort {
+		if at, err := backlog.Later(entscheidung.Wann, jetzt); err != nil {
+			s.Log.Warn("triage: the moment was not understood — the task starts now", "agent", agentID, "err", err)
+		} else {
+			wann = &at
+		}
+	}
 	var t backlog.Task
 	var err error
 	/* Said in a call (#502): the reply or the result is heard as well as
 	   read. Marked with the row, so that the run of a chat answer is told
 	   at dispatch to give a spoken form too. */
-	t, err = s.Backlog.CreateFromMessage(ctx, conv.OrgID, agentID, titel, rumpf, "chat:"+email, conv.ID, antwort, chat.SaidInCall(msg))
+	t, err = s.Backlog.CreateFromMessage(ctx, conv.OrgID, agentID, titel, rumpf, "chat:"+email, conv.ID, antwort, chat.SaidInCall(msg), wann, writer(msg))
 	if err != nil {
 		return backlog.Task{}, err
 	}
@@ -1176,8 +1358,15 @@ func (s *Server) triagieren(ctx context.Context, conv chat.Conversation, agentID
 		Rolle: s.rolleVon(ctx, agentID), Seele: s.seeleVon(ctx, agentID),
 		Gegenueber: s.gegenueberVon(ctx, conv.OrgID, email),
 		Raum:       chat.Raum(conv, agentID, s.nameVon(ctx, conv.OrgID, email), true),
+		Jetzt:      uhrVon(msg),
 		// Said in a call (#502): the turn gives a spoken form too.
 		Anruf: chat.SaidInCall(msg),
+	}
+	if rs, err := s.Backlog.RoutinesOf(ctx, agentID, &conv.ID); err == nil {
+		for _, r := range rs {
+			rahmen.Regelmaessig = append(rahmen.Regelmaessig, fmt.Sprintf("%s — %s, next on %s",
+				r.Title, r.Rhythm, backlog.ClockIn(r.NextAt, r.Zone).Format("Monday, 2006-01-02 15:04 (-07:00)")))
+		}
 	}
 	/* The trial of #491: the fifth choice, and the heartbeat to answer
 	   questions about it from. */
@@ -1334,6 +1523,7 @@ func (s *Server) offeneAufgaben(ctx context.Context, agentID uuid.UUID, wer iden
 	if err != nil {
 		return nil, nil
 	}
+	fragen := s.offeneFragen(ctx, agentID)
 	liste := make([]chat.Offen, 0, len(tasks))
 	nach := map[string]uuid.UUID{}
 	for _, t := range tasks {
@@ -1350,17 +1540,46 @@ func (s *Server) offeneAufgaben(ctx context.Context, agentID uuid.UUID, wer iden
 			continue
 		}
 		nach[kurz] = t.ID
+		status := t.State
+		if t.NotBefore != nil && t.NotBefore.After(time.Now()) {
+			status = "put off until " + t.NotBefore.Format("Monday, 2006-01-02 15:04 (-07:00)")
+		}
 		liste = append(liste, chat.Offen{
 			Kurz:   kurz,
 			Titel:  t.Title,
-			Status: t.State,
+			Status: status,
 			Alter:  alter(t.CreatedAt),
+			Frage:  fragen[t.ID],
 		})
 		if len(liste) >= triageAufgaben {
 			break
 		}
 	}
 	return liste, nach
+}
+
+// offeneFragen are the questions the agent's parked tasks wait on (#902), as
+// they stand on the blocked edge. Best effort: without them the turn sees
+// that a task is blocked and not what for.
+func (s *Server) offeneFragen(ctx context.Context, agentID uuid.UUID) map[uuid.UUID]string {
+	out := map[uuid.UUID]string{}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT DISTINCT ON (t.id) t.id, trim(regexp_replace(coalesce(tr.note, ''), '^blocked:', ''))
+		  FROM backlog_tasks t JOIN task_transitions tr ON tr.task_id = t.id AND tr.to_state = 'blocked'
+		 WHERE t.agent_id = $1 AND t.state = 'blocked' AND t.archived_at IS NULL
+		 ORDER BY t.id, tr.id DESC`, agentID)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id uuid.UUID
+		var frage string
+		if rows.Scan(&id, &frage) == nil {
+			out[id] = frage
+		}
+	}
+	return out
 }
 
 /*
@@ -1612,31 +1831,6 @@ func (s *Server) handleSetTriage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"mode": in.Mode})
 }
 
-// handleGetTeamSurface says whether this organisation has the team surface on.
-func (s *Server) handleGetTeamSurface(w http.ResponseWriter, r *http.Request) {
-	on, err := s.Chat.TeamSurface(r.Context(), principalFrom(r).OrgID)
-	if err != nil {
-		mapErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]bool{"enabled": on})
-}
-
-func (s *Server) handleSetTeamSurface(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Enabled *bool `json:"enabled"`
-	}
-	if err := readJSON(r, &in); err != nil || in.Enabled == nil {
-		writeErr(w, http.StatusBadRequest, "invalid body: expected {\"enabled\": true|false}")
-		return
-	}
-	if err := s.Chat.SetTeamSurface(r.Context(), principalFrom(r).OrgID, *in.Enabled); err != nil {
-		mapErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]bool{"enabled": *in.Enabled})
-}
-
 // chatReply is what comes back from a reply: the note always, the task only
 // when the reply actually woke somebody, and the message the answer became in
 // the conversation the question stands in (#620), so a client can show it
@@ -1728,6 +1922,10 @@ func (s *Server) handleTaskReply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := s.Backlog.Spoke(r.Context(), id, &p.ID); err != nil {
+		mapErr(w, err)
+		return
+	}
 	note, err := s.Backlog.AddNote(r.Context(), id, "human:"+p.Email, text)
 	if err != nil {
 		mapErr(w, err)
@@ -1866,9 +2064,13 @@ func (s *Server) handleThreadRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if gibt {
-		if err := s.Chat.MarkRead(r.Context(), convID, p.ID, in.At); err != nil {
+		moved, err := s.Chat.MarkRead(r.Context(), convID, p.ID, in.At)
+		if err != nil {
 			mapErr(w, err)
 			return
+		}
+		if moved {
+			s.chatEreignis(p.OrgID, agentFrom(r).ID, convID, "read", nil)
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)

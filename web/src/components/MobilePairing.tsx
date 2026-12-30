@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import QRCode from "qrcode";
 import { api, buildInfo, post } from "../api";
+import { useMemberships, useSeatName } from "./OrgSwitcher";
 
 type Pairing = {
   id: string;
@@ -53,6 +54,20 @@ export const desktopAppLink = (source: string, version: string, platform: "macos
     : `${repo}/releases/latest`;
 };
 
+/* Whether the Mac app of the latest release is signed and notarised. While it is
+   not, macOS refuses to open it and nobody is sent there by a banner. To be set
+   with the first signed release, which carries the app under a name without a
+   version as well (.github/workflows/release.yml). */
+export const macSigned = false;
+
+/** The Mac app for whoever has never heard of releases: one click, one file. */
+export const macDownload = (source: string, signed: boolean = macSigned): string | null => {
+  const repo = source.replace(/\/+$/, "");
+  return signed && /^https:\/\/github\.com\/[^/]+\/[^/]+$/.test(repo)
+    ? `${repo}/releases/latest/download/covey-app_macos.zip`
+    : null;
+};
+
 /* bare: inside the apps dialog (#432), which carries its own heading and the
    downloads — only the pairing itself, and no word of a key list that is not
    on that screen. */
@@ -61,6 +76,9 @@ export default function MobilePairing({ bare = false }: { bare?: boolean }) {
   const build = useQuery({ queryKey: ["version"], queryFn: buildInfo, staleTime: Infinity, retry: false });
   const macApp = build.data ? desktopAppLink(build.data.source, build.data.version, "macos") : null;
   const qc = useQueryClient();
+  const seats = useMemberships().data;
+  const seatName = useSeatName();
+  const orgs = Array.isArray(seats) && seats.length > 1 ? seats.map(seatName).join(", ") : "";
   const [pairing, setPairing] = useState<Pairing | null>(null);
   const [qr, setQr] = useState("");
   const [error, setError] = useState("");
@@ -137,6 +155,9 @@ export default function MobilePairing({ bare = false }: { bare?: boolean }) {
         </p>
       )}
       {error && <p className="danger-text text-xs mb-2">{error}</p>}
+
+      {/* Said before the code exists (#895): one code opens them all. */}
+      {orgs && !paired && <p className="muted text-xs mt-0 mb-2">{t("account.pairing.allOrgs", { orgs })}</p>}
 
       {!pairing && (
         <button className="btn sm primary" type="button" onClick={start} disabled={busy}>

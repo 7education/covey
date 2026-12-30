@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { api, del, post, type MarketplaceEntry, type MarketplaceView } from "../../api";
 import { TargetIcon } from "../../components/TargetIcon";
 import { ConfirmDialog } from "../../components/Modal";
+import { Refused } from "../../components/Refused";
 
 // The same labels as in the store — one kind is not called differently in two
 // places.
@@ -146,6 +147,7 @@ export function CatalogTab({ canEdit, query }: { canEdit: boolean; query: string
           onClose={() => setConfirmRemove(null)}
         >
           <p className="text-sm">{t("catalog.removeBody")}</p>
+          <Refused of={remove} />
         </ConfirmDialog>
       )}
     </div>
@@ -204,7 +206,7 @@ function CatalogCard({
         {builtin && e.builtin_since && <span>{t("catalog.since", { v: e.builtin_since })}</span>}
       </div>
 
-      {e.deprecated && <p className="danger-text text-[11px] mt-2">{e.deprecated}</p>}
+      {e.deprecated && <p className="danger-text text-xs mt-2">{e.deprecated}</p>}
 
       <div className="tgt-foot">
         {builtin ? (
@@ -248,10 +250,10 @@ function CatalogCard({
       {/* The digest failure is the only error that really counts here: the
           artifact is no longer what the entry points at. It belongs unshort-
           ened to the person who clicked. */}
-      {error && <p className="danger-text text-[11px] mt-2 mono">{error}</p>}
+      {error && <p className="danger-text text-xs mt-2 mono">{error}</p>}
 
       {!builtin && !e.installed && (
-        <p className="muted text-[11px] mt-2">{t("catalog.arrivesDisabled")}</p>
+        <p className="muted text-xs mt-2">{t("catalog.arrivesDisabled")}</p>
       )}
     </article>
   );

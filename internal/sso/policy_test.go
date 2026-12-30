@@ -97,3 +97,22 @@ func TestManagedSeatRoles(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupValuesAreOpaque(t *testing.T) {
+	p, err := ParseLoginPolicy(`{"issuer":"https://login.example.org","client_id":"web","domains":["example.org"],"groups":["Staff","d2adcb4d-4473-4186-8064-a289d8068257"],"org_admin_groups":["d2adcb4d-4473-4186-8064-a289d8068257"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	yes := true
+	for groups, want := range map[string]string{
+		`["Staff"]`: "auditor",
+		`["Staff","d2adcb4d-4473-4186-8064-a289d8068257"]`: "org_admin",
+		`["staff"]`:  "",
+		`["/Staff"]`: "",
+	} {
+		got, err := p.loginRole(claims{Email: "user@example.org", EmailVerified: &yes, Groups: json.RawMessage(groups)}, true)
+		if got != want || (err != nil) != (want == "") {
+			t.Fatal(groups, got, err)
+		}
+	}
+}

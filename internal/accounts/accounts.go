@@ -57,6 +57,14 @@ type Store struct{ pool *pgxpool.Pool }
 
 func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
+// LangOf is the language of the account at an address; empty where there is
+// none, or it has not said.
+func (s *Store) LangOf(ctx context.Context, email string) string {
+	var lang string
+	_ = s.pool.QueryRow(ctx, `SELECT lang FROM accounts WHERE email=$1`, strings.ToLower(strings.TrimSpace(email))).Scan(&lang)
+	return lang
+}
+
 // Registration is what a sign-up brings along.
 type Registration struct {
 	Email        string
@@ -150,8 +158,8 @@ func (s *Store) Register(ctx context.Context, reg Registration,
 // the person the seat is meant for. So the account is reset to the state a
 // freshly created one would have: the new password hash (sso.NoPassword for a
 // provider-only login), the address confirmed, and every credential the
-// registrant could still hold — sessions, API keys, device pairings, pending
-// confirmation and reset links — gone. A non-empty displayName replaces the
+// registrant could still hold — sessions, API keys, device pairings, connected
+// sign-ins, pending confirmation and reset links — gone. A non-empty displayName replaces the
 // registrant's choice.
 //
 // It runs inside the caller's transaction, after the caller has locked the
@@ -173,6 +181,7 @@ func TakeOverIn(ctx context.Context, tx pgx.Tx, accountID uuid.UUID, passwordHas
 		`DELETE FROM device_pairings WHERE account_id=$1`,
 		`DELETE FROM api_keys WHERE account_id=$1`,
 		`DELETE FROM account_tokens WHERE account_id=$1`,
+		`DELETE FROM account_signins WHERE account_id=$1`,
 	} {
 		if _, err := tx.Exec(ctx, q, accountID); err != nil {
 			return err
@@ -220,8 +229,8 @@ func (s *Store) List(ctx context.Context) ([]Listed, error) {
 		        a.created_at, a.last_login_at,
 		        h.org_id, o.name, h.role
 		 FROM accounts a
-		 LEFT JOIN humans h ON h.account_id = a.id
-		 LEFT JOIN organizations o ON o.id = h.org_id
+		 LEFT JOIN (humans h JOIN organizations o ON o.id = h.org_id AND o.personal_account_id IS NULL)
+		        ON h.account_id = a.id
 		 ORDER BY a.created_at, o.name`)
 	if err != nil {
 		return nil, err

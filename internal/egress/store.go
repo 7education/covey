@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"covey/internal/connect"
 )
 
 // ErrInvalidPattern reports a syntactically unusable allowlist pattern.
@@ -411,10 +414,13 @@ func (s *Store) DeleteDefaultHost(ctx context.Context, orgID, hostID uuid.UUID) 
 // refuses one. Answered here, not in the proxy, so that the in-process proxy
 // and a runner's standalone one read the same list without a protocol change.
 func (s *Store) EffectiveAllowlist(ctx context.Context, agentID uuid.UUID) ([]string, error) {
-	var open bool
-	if err := s.pool.QueryRow(ctx, `SELECT o.egress_open FROM agents a
-		JOIN organizations o ON o.id=a.org_id WHERE a.id=$1`, agentID).Scan(&open); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	var open, personal bool
+	if err := s.pool.QueryRow(ctx, `SELECT o.egress_open, o.personal_account_id IS NOT NULL FROM agents a
+		JOIN organizations o ON o.id=a.org_id WHERE a.id=$1`, agentID).Scan(&open, &personal); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
+	}
+	if open && personal {
+		return []string{MatchAll, PublicOnly}, nil
 	}
 	if open {
 		return []string{MatchAll}, nil
@@ -436,16 +442,40 @@ func (s *Store) EffectiveAllowlist(ctx context.Context, agentID uuid.UUID) ([]st
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var p string
-		if err := rows.Scan(&p); err != nil {
-			return nil, err
-		}
-		out = append(out, p)
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	shared, err := s.sharedAccounts(ctx, agentID)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, shared...), nil
+}
+
+// sharedAccounts are the hosts behind the accounts people share with an agent
+// (#985). They are open for as long as somebody does and the organisation has
+// not switched the system off.
+func (s *Store) sharedAccounts(ctx context.Context, agentID uuid.UUID) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT g.provider FROM account_connection_agents g
+		JOIN agents a ON a.id=g.agent_id
+		JOIN humans h ON h.account_id=g.account_id AND h.org_id=a.org_id AND (h.expires_at IS NULL OR h.expires_at > now())
+		WHERE g.agent_id=$1 AND NOT EXISTS (SELECT 1 FROM target_plugins t WHERE t.org_id=a.org_id AND t.name=g.provider AND NOT t.enabled)`, agentID)
+	if err != nil {
+		return nil, err
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	providers := connect.Providers()
+	for _, n := range names {
+		if p := providers[n]; p != nil {
+			out = append(out, p.Hosts...)
+		}
+	}
+	return out, nil
 }
 
 // MatchAll is the pattern an open organisation's allowlist consists of. It can
@@ -453,6 +483,21 @@ func (s *Store) EffectiveAllowlist(ctx context.Context, agentID uuid.UUID) ([]st
 // stored host, so "everything" is one visible decision rather than an entry
 // hidden in a template.
 const MatchAll = "*"
+
+// PublicOnly in an allowlist keeps its agent on the public internet: a private
+// address is refused even where the name is allowed. For the personal
+// workspaces (#948), which run on the platform's hosts for people who have no
+// business in the platform's network.
+const PublicOnly = "!public-only"
+
+// ForProxy is the list as a proxy may have it. One that does not know
+// PublicOnly would open everything and drop the condition, so it gets neither.
+func ForProxy(patterns []string, knowsPublicOnly bool) []string {
+	if knowsPublicOnly || !slices.Contains(patterns, PublicOnly) {
+		return patterns
+	}
+	return slices.DeleteFunc(slices.Clone(patterns), func(p string) bool { return p == MatchAll || p == PublicOnly })
+}
 
 // OrgEgressOpen reports whether an organisation lets its agents reach every host.
 func (s *Store) OrgEgressOpen(ctx context.Context, orgID uuid.UUID) (bool, error) {

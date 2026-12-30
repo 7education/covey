@@ -34,7 +34,7 @@ The control maps almost 1:1 onto the daemon protocol:
 | `--allowedTools` / `--permission-mode` | tool guard rails ([`06`](06-observability-control.md)) |
 | `--max-turns`, `--max-budget-usd` | budget/runaway guard rails ([`06`](06-observability-control.md)) |
 | `--mcp-config` | the action proxy as a tool server — target actions as typed tool calls instead of `curl` in the shell ([`01`](01-architecture.md)) |
-| exit code ≠ 0 | error path → `task_done`(error) |
+| exit code ≠ 0 | error path → `task_done`(error), with the end of the error output behind the exit code and the credentials of the run masked (#994) |
 
 **On `--effort`:** the levels are a property of the **engine**, not of covey, and are therefore declared by the runtime plugin (`RuntimeCapabilities.EffortLevels`) rather than listed in the API layer. The control plane validates a level against the engine the agent runs on, the interface offers only the levels that engine declares, and an engine without the control does not show the field at all. Switching an agent to an engine that does not know its level resets the level to that engine's default — a setting that is stored, displayed and read by nobody is the worst of the available outcomes.
 
@@ -86,7 +86,7 @@ Which secret and which ENV variable is a property of the **engine**, not of the 
 
 Full non-interactive operation needs `--dangerously-skip-permissions` (it skips the interactive approval prompts). In covey that is **defensible, because the sandbox is isolated and the hard limits are enforced externally anyway** — at the broker, at the egress, in the tool layer ([`06-observability-control.md`](06-observability-control.md)). Claude Code's interactive approval would be redundant inside the sandbox; covey's guard rails sit one level above.
 
-As **defence in depth**, `--allowedTools` (and `--permission-mode`) is nevertheless set, to trim the tool scope in the subprocess as well — the soft inner limit in addition to the hard outer one. The standard scope (`daemon.DefaultAllowedTools`) covers the productive basics: reading/writing/editing/searching files (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `NotebookEdit`), shell (`Bash`, `BashOutput`, `KillShell`), web (`WebFetch`, `WebSearch`) as well as `Task`/`TodoWrite`. Web access still runs through the egress proxy — the allowlist remains the hard limit.
+As **defence in depth**, `--allowedTools` (and `--permission-mode`) is nevertheless set, to trim the tool scope in the subprocess as well — the soft inner limit in addition to the hard outer one. The standard scope (`daemon.DefaultAllowedTools`) covers the productive basics: reading/writing/editing/searching files (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `NotebookEdit`), shell (`Bash`, `BashOutput`, `KillShell`), web (`WebFetch`, `WebSearch`) as well as `Task`/`TodoWrite`. Web access still runs through the egress proxy — the allowlist remains the hard limit. For an agent with a browser `WebFetch` is left out, and `WebSearch` as well where the browser reaches a search page (`orchestrator.webTools`, #949): what it looks up is meant to be seen ([`06-observability-control.md`](06-observability-control.md)). A list set through `COVEY_RUNTIME_TOOLS` is taken as it is.
 
 ## Sub-run in the project checkout
 

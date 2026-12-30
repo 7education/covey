@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import PlaceViews from "../components/PlaceViews";
+import { NavIcon } from "../components/navicons";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
@@ -13,6 +15,7 @@ import {
 } from "../api";
 import { Markdown } from "../components/Markdown";
 import BlockEditor from "../notes/BlockEditor";
+import { Refused } from "../components/Refused";
 
 /* The notetaker in the web (#342): the same notes as in the app (#336) —
  * the signed-in seat's own, private — edited the way the app edits them
@@ -84,13 +87,20 @@ export function useNotesView(): [View, (v: View) => void] {
   ];
 }
 
-export default function Notes() {
+/* The notes, as the 2027 draft lays them out: a large title with the view
+   switch and "New note", below it the list and the open note side by side,
+   or the board. One page for both shells. The team shell keeps the open note
+   in the address and passes it in (`offen`, `onOffen`); the console page
+   keeps it in state. On a phone list and note take turns. */
+export default function Notes({ offen, onOffen }: { offen?: string | null; onOffen?: (id: string | null) => void } = {}) {
   const { t, i18n } = useTranslation();
   const qc = useQueryClient();
   const [query, setQuery] = useState("");
   const [q, setQ] = useState("");
   // The open note: an id, "new" for one not yet written, or none.
-  const [open, setOpen] = useState<string | null>(null);
+  const [eigen, setEigen] = useState<string | null>(null);
+  const open = onOffen ? (offen ?? null) : eigen;
+  const setOpen = onOffen ?? setEigen;
   const [view, setView] = useNotesView();
 
   // A quarter second after the last key: one request per word.
@@ -104,7 +114,6 @@ export default function Notes() {
   const current = open && open !== "new" ? (list.find((n) => n.id === open) ?? null) : null;
 
   const locale = i18n.language;
-  const days = useMemo(() => groupByDay(list, locale, t), [list, locale, t]);
 
   const page =
     open === "new" || current ? (
@@ -124,26 +133,21 @@ export default function Notes() {
     ) : null;
 
   return (
-    <div className={`notes view-${view}`}>
+    <div className={`notes view-${view}${page ? " hat-notiz" : ""}`}>
       <header className="notes-head">
-        <h1 className="notes-h1">{t("mobile.notizen")}</h1>
-        {/* Two quiet tabs, not a segmented control (#373). */}
-        <nav className="notes-tabs" aria-label={t("mobile.notizen")}>
-          {(["list", "board"] as const).map((v) => (
-            <button key={v} type="button" className={view === v ? "on" : ""} aria-pressed={view === v} onClick={() => setView(v)}>
-              {t(v === "list" ? "mobile.ansichtListe" : "mobile.ansichtBoard")}
-            </button>
-          ))}
-        </nav>
+        <PlaceViews place="knowledge" view="notes" />
         <span className="flex-1" />
-        <input
-          type="search"
-          className="notes-search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder={t("mobile.notizenSuchen")}
-          aria-label={t("mobile.notizenSuchen")}
-        />
+        {/* The other view, as one quiet button: how the notes are shown is a
+            setting of the page, not a second title. */}
+        <button
+          type="button"
+          className="icon-btn notes-ansicht"
+          onClick={() => setView(view === "list" ? "board" : "list")}
+          title={t(view === "list" ? "mobile.ansichtBoard" : "mobile.ansichtListe")}
+          aria-label={t(view === "list" ? "mobile.ansichtBoard" : "mobile.ansichtListe")}
+        >
+          <NavIcon name={view === "list" ? "board" : "list"} />
+        </button>
         <button type="button" className="btn primary sm" onClick={() => setOpen("new")}>
           + {t("mobile.notizNeu")}
         </button>
@@ -154,31 +158,42 @@ export default function Notes() {
       {view === "list" ? (
         <div className="notes-layout">
           <div className="notes-list">
+            <input
+              type="search"
+              className="notes-search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t("mobile.notizenSuchen")}
+              aria-label={t("mobile.notizenSuchen")}
+            />
             {notes.isLoading && <p className="muted text-sm">{t("common.loading")}</p>}
             {notes.data && list.length === 0 && (
               <p className="muted text-sm">{q.trim() ? t("team.nichtsGefunden") : t("mobile.notizenLeer")}</p>
             )}
-            {days.map((g) => (
-              <section key={g.day} className="notes-day">
-                <h2 className="notes-day-h">{g.day}</h2>
-                {g.notes.map((n) => (
-                  <button key={n.id} type="button" className={`notes-row${n.id === open ? " on" : ""}`} onClick={() => setOpen(n.id)}>
-                    <span className="notes-row-icon" aria-hidden="true">
-                      {n.icon || kindGlyph(n)}
-                    </span>
-                    <span className="notes-row-text">
-                      <span className="notes-row-h">{heading(n) || t("mobile.ohneTitel")}</span>
-                      <span className="notes-row-m">
-                        {meta(n, locale, t, false)}
-                        {n.status ? ` · ${t(`mobile.nstatus_${n.status}`)}` : ""}
-                      </span>
-                    </span>
-                  </button>
-                ))}
-              </section>
+            {list.map((n) => (
+              <button key={n.id} type="button" className={`notes-row${n.id === open ? " on" : ""}`} onClick={() => setOpen(n.id)}>
+                {/* Only an icon somebody chose: a row is its title. */}
+                {n.icon && (
+                  <span className="notes-row-icon" aria-hidden="true">
+                    {n.icon}
+                  </span>
+                )}
+                <span className="notes-row-text">
+                  <span className="notes-row-h">{heading(n) || t("mobile.ohneTitel")}</span>
+                  <span className="notes-row-m">
+                    {meta(n, locale, t, true)}
+                    {n.status ? ` · ${t(`mobile.nstatus_${n.status}`)}` : ""}
+                  </span>
+                </span>
+              </button>
             ))}
           </div>
           <div className="notes-detail">
+            {page && (
+              <button type="button" className="notes-zurueck" onClick={() => setOpen(null)}>
+                <span aria-hidden="true">‹</span> {t("mobile.notizen")}
+              </button>
+            )}
             {page ?? (
               <div className="notes-empty">
                 <p>{t("mobile.notizWaehlen")}</p>
@@ -205,30 +220,6 @@ export default function Notes() {
   );
 }
 
-export const kindGlyph = (n: Note) => (n.kind === "meeting" ? "👥" : n.kind === "voice" ? "🎙️" : "📄");
-
-export function groupByDay(list: Note[], locale: string, t: (k: string) => string) {
-  const out: { day: string; notes: Note[] }[] = [];
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const yesterday = new Date(today.getTime() - 86_400_000);
-  for (const n of list) {
-    const d = new Date(n.created_at);
-    const day0 = new Date(d);
-    day0.setHours(0, 0, 0, 0);
-    const label =
-      day0.getTime() === today.getTime()
-        ? t("mobile.heute")
-        : day0.getTime() === yesterday.getTime()
-          ? t("team.gestern")
-          : d.toLocaleDateString(locale, { day: "numeric", month: "long", year: "numeric" });
-    const last = out[out.length - 1];
-    if (last && last.day === label) last.notes.push(n);
-    else out.push({ day: label, notes: [n] });
-  }
-  return out;
-}
-
 /* The board (#373): a column per status, a card per note; a card dragged
    into another column takes its status. */
 export function Board({ notes, open, onOpen }: { notes: Note[]; open: string | null; onOpen: (id: string) => void }) {
@@ -240,6 +231,8 @@ export function Board({ notes, open, onOpen }: { notes: Note[]; open: string | n
     onSettled: () => qc.invalidateQueries({ queryKey: ["notes"] }),
   });
   return (
+    <>
+    <Refused of={move} className="text-xs mb-3" />
     <div className="notes-board">
       {STATUSES.map((st) => {
         const cards = notes.filter((n) => (n.status ?? "") === st);
@@ -294,6 +287,7 @@ export function Board({ notes, open, onOpen }: { notes: Note[]; open: string | n
         );
       })}
     </div>
+    </>
   );
 }
 
@@ -448,12 +442,12 @@ export function NotePage({
         <div className="np-adds">
           {!icon && exists && (
             <button type="button" onClick={() => setPicker("icon")}>
-              ☺ {t("mobile.iconHinzu")}
+              {t("mobile.iconHinzu")}
             </button>
           )}
           {!cover && exists && (
             <button type="button" onClick={() => setPicker("cover")}>
-              ▭ {t("mobile.coverHinzu")}
+              {t("mobile.coverHinzu")}
             </button>
           )}
           <span className="flex-1" />
@@ -463,7 +457,7 @@ export function NotePage({
           {exists && (
             <span className="np-more-wrap">
               <button type="button" className="np-more" onClick={() => setMore((m) => !m)} aria-label={t("mobile.notizMenue")}>
-                ⋯
+                <NavIcon name="dots" />
               </button>
               {more && (
                 <div className="nb-menu np-menu" onMouseLeave={() => setMore(false)}>
@@ -483,6 +477,7 @@ export function NotePage({
                     className="danger"
                     onClick={() => {
                       setMore(false);
+                      remove.reset();
                       setConfirming(true);
                     }}
                   >
@@ -561,8 +556,10 @@ export function NotePage({
             <button type="button" className="btn sm" onClick={() => setConfirming(false)}>
               {t("team.abbrechen")}
             </button>
+            <Refused of={remove} className="text-xs w-full" />
           </div>
         )}
+        <Refused of={summarize} />
 
         {summarize.isPending && <p className="muted text-sm">{t("common.loading")}</p>}
         {cur?.summary && (

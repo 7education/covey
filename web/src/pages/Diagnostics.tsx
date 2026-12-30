@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { api, istSystemAdmin, post, type Principal } from "../api";
+import { Refused } from "../components/Refused";
 
 // Platform diagnostics: what a restart would check here, and which agent
 // configs have to catch up after an upgrade.
@@ -68,7 +69,7 @@ export default function Diagnostics({ me, embedded = false }: { me: Principal; e
   return (
     <div className="flex flex-col gap-6">
       <div>
-        {!embedded && <h1 className="text-[22px]">{t("diagnostics.title")}</h1>}
+        {!embedded && <h1 className="page-title">{t("diagnostics.title")}</h1>}
         <p className="muted text-sm">{t("diagnostics.intro")}</p>
       </div>
 
@@ -97,7 +98,8 @@ export default function Diagnostics({ me, embedded = false }: { me: Principal; e
                         <span
                           title={f.blocking ? t("diagnostics.markBlocking") : f.ok ? t("diagnostics.markOk") : t("diagnostics.markNote")}
                           style={{
-                            color: f.blocking ? "var(--error)" : f.ok ? "var(--ok, var(--accent))" : "var(--warn, #b58900)",
+                            color: f.blocking ? "var(--text-danger)" : f.ok ? "var(--text-success)" : "var(--text-warning)",
+                            fontWeight: 700,
                           }}
                         >
                           {f.blocking ? "×" : f.ok ? "·" : "!"}
@@ -119,6 +121,7 @@ export default function Diagnostics({ me, embedded = false }: { me: Principal; e
                               : t("diagnostics.backupConfirm")}
                           </button>
                         )}
+                        {f.what === "home store" && <Refused of={bestaetigen} />}
                       </td>
                     </tr>
                   ))}
@@ -150,7 +153,7 @@ export default function Diagnostics({ me, embedded = false }: { me: Principal; e
                         <span
                           className="text-xs mono"
                           style={{
-                            color: f.severity === "warn" ? "var(--warn, #b58900)" : "var(--muted)",
+                            color: f.severity === "warn" ? "var(--text-warning)" : "var(--text-muted)",
                           }}
                         >
                           {f.rule}

@@ -114,13 +114,14 @@ func (st apiKeyStore) Principal(ctx context.Context, tokenHash string) (identity
 	var role string
 	var lastUsed *time.Time
 	err := st.pool.QueryRow(ctx, `SELECT k.id, k.last_used_at, a.id, a.email, a.display_name, a.platform_role,
-			h.id, h.org_id, h.role
+			h.id, h.org_id, h.role, COALESCE(o.personal_account_id = a.id, false)
 		FROM api_keys k
 		JOIN accounts a ON a.id = k.account_id
-		JOIN humans h ON h.id = k.human_id
+		JOIN humans h ON h.id = k.human_id AND h.expires_at IS NULL
+		JOIN organizations o ON o.id = h.org_id
 		WHERE k.token_hash = $1 AND (k.expires_at IS NULL OR k.expires_at > now())`, tokenHash).
 		Scan(&keyID, &lastUsed, &p.AccountID, &p.Email, &p.DisplayName, &p.PlatformRole,
-			&p.ID, &p.OrgID, &role)
+			&p.ID, &p.OrgID, &role, &p.Personal)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return identity.Principal{}, uuid.Nil, errAPIKeyAuth
@@ -128,7 +129,7 @@ func (st apiKeyStore) Principal(ctx context.Context, tokenHash string) (identity
 		return identity.Principal{}, uuid.Nil, err
 	}
 	p.Role = identity.NormalizeRole(role)
-	p.ViaAPIKey = true
+	p.ViaAPIKey, p.KeyID = true, keyID
 
 	// "Last used" is worth having and not worth a write per request. An
 	// interface that polls would otherwise turn every key into a write load of
@@ -234,6 +235,10 @@ func (st apiKeyStore) Rotate(ctx context.Context, accountID, id uuid.UUID, token
 	if err := tx.QueryRow(ctx, `INSERT INTO api_keys (id, account_id, human_id, name, prefix, token_hash, expires_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING created_at`,
 		k.ID, accountID, humanID, k.Name, k.Prefix, hashToken(token), expires).Scan(&k.CreatedAt); err != nil {
+		return APIKey{}, err
+	}
+	// A key that applies a repository (#915) is still that key after a rotation.
+	if _, err := tx.Exec(ctx, "UPDATE org_config_source SET key_id=$1 WHERE key_id=$2", k.ID, id); err != nil {
 		return APIKey{}, err
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM api_keys WHERE id=$1", id); err != nil {

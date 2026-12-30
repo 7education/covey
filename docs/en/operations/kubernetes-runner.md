@@ -1,3 +1,9 @@
+---
+slug: kubernetes-runner
+title: Kubernetes runner (experimental)
+description: 'A registered runner that starts one Pod per agent instead of a Docker container: the separate build, how to select it and what it needs from the cluster.'
+---
+
 # Kubernetes runner (experimental)
 
 A registered runner can start one Pod per agent. The built-in runner and
@@ -161,7 +167,9 @@ on 8443 with a trusted certificate for that hostname and a single fixed control
 upstream. Require matching Host and SNI and preserve WebSocket upgrades.
 Never mount the runner token or Kubernetes token into the gateway.
 
-Agent authentication and the hostname allowlist still apply. Only an exact
+Agent authentication and the hostname allowlist still apply. For personal
+workspaces, include the control hostname in the runner's `COVEY_EGRESS_ALLOW`
+to permit this gateway as an operator-approved destination. Only an exact
 CONNECT for that hostname on 443 goes to the loopback listener. Public
 destination pins are independent and may be empty in this mode. Leave the
 shared API address out of the pins. Without the gateway setting Kubernetes

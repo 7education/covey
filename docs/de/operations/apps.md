@@ -4,7 +4,7 @@ title: Die covey-App
 description: 'Die App für iPhone, Android, Mac und Windows: woher die Builds kommen, Koppeln per QR-Code oder covey://-Link, Mitteilungen und Grenzen je Plattform.'
 faq:
   - q: Gibt es die covey-App im App Store oder bei Google Play?
-    a: 'Noch nicht. Der App-Dialog der Weboberfläche sagt das für beide. Jedes Release lädt den iPhone-Build zu App Store Connect hoch, wo TestFlight ihn den internen Testern des Projekts gibt; zur Prüfung eingereicht wird nichts. Einen Android-Build veröffentlicht das Release nicht. Die Mac- und die Windows-App hängen an jedem GitHub-Release.'
+    a: 'Ja, in beiden: Der App-Dialog der Weboberfläche führt für iPhone und iPad in den App Store und für Android zu Google Play. Die Mac- und die Windows-App hängen an jedem GitHub-Release.'
   - q: Wie verbindet sich die App mit meiner Instanz?
     a: 'Durch Koppeln: Die Weboberfläche zeigt einen QR-Code, der einmal und fünf Minuten lang gilt, die App scannt ihn und tauscht ihn gegen einen API-Schlüssel, benannt nach dem Gerät. Auf einem Desktop öffnet derselbe Code die App über einen covey://-Link. Die Instanz muss über HTTPS erreichbar sein.'
   - q: Warum zeigt die Windows-App keine Mitteilungen?
@@ -13,20 +13,20 @@ faq:
 
 # Die covey-App
 
-Eine Flutter-App, gebaut aus [`mobile/`](../../../mobile/README.md), für iPhone und iPad, Android, den Mac und Windows; ein Linux-Build ist angelegt. Sie ist der Ort, an dem ein Mensch *mit* den Agenten arbeitet, nicht der, von dem aus sie betrieben werden: Sie koppelt sich mit einer Instanz, zeigt die Agenten und was auf diesen Menschen wartet, bringt eine Nachricht zu einem Agenten und eine Antwort zurück und diktiert auf dem Gerät. Agenten, Secrets, Guard-Rails oder die Plattform einrichten bleibt Sache der Weboberfläche — die App hat nichts davon, mit Absicht ([`spec/27-mobile-app.md`](../../../spec/27-mobile-app.md)).
+Eine Flutter-App, gebaut aus [`mobile/`](../../../mobile/README.md), für iPhone und iPad, Android, den Mac und Windows; ein Linux-Build ist angelegt. Sie koppelt sich mit einer Instanz, zeigt die Agenten und was auf diesen Menschen wartet, bringt eine Nachricht zu einem Agenten und eine Antwort zurück und diktiert auf dem Gerät. Sie deckt ab, was die Weboberfläche abdeckt, die Verwaltung eingeschlossen ([`spec/27-mobile-app.md`](../../../spec/27-mobile-app.md)); auf dem Mac teilt sie außerdem Ordner mit Agenten und lässt sie auf diesem Rechner arbeiten.
 
-**Stand: ein Prototyp.** Sie meldet sich mit einem API-Schlüssel an, den ihr das Koppeln gibt; die gerätegebundene Anmeldung, die die Spezifikation verlangt, gibt es noch nicht. Einem Agenten schreiben setzt voraus, dass die Team-Oberfläche der Organisation eingeschaltet ist (**Verwaltung → Administration**, Reiter **Profil**, Karte **Team-Oberfläche**); ausgeschaltet liest die App mit und sagt, warum sie nicht schreiben kann.
+**Stand: ein Prototyp.** Sie meldet sich mit einem API-Schlüssel an, den ihr das Koppeln gibt; die gerätegebundene Anmeldung, die die Spezifikation verlangt, gibt es noch nicht.
 
 Die App ist für jede Installation dieselbe: Beim ersten Start fragt sie, mit welcher covey sie arbeiten soll.
 
 ## Die App bekommen
 
-In der Weboberfläche hat das Benutzermenü einen Eintrag **covey-App**. Er listet die vier Plattformen, verlinkt die Downloads für Mac und Windows und zeigt darunter den Kopplungscode.
+In der Weboberfläche hat das Benutzermenü einen Eintrag **covey-App**. Er listet die vier Plattformen, verlinkt den App Store, Google Play und die Downloads für Mac und Windows und zeigt darunter den Kopplungscode. Auf einem iPhone, einem iPad oder einem Android-Telefon weist außerdem eine Zeile über jeder Seite auf die App hin, bis sie jemand schließt; auf dem Mac erscheint sie, sobald ein Release eine signierte App trägt.
 
 | Plattform | Woher sie kommt |
 |---|---|
-| iPhone und iPad | **Noch nicht im App Store.** Jedes Release lädt den Build zu App Store Connect hoch, wo TestFlight ihn den internen Testern des Projekts gibt; zur Prüfung eingereicht wird nichts. iOS 16 oder neuer. |
-| Android | **Noch nicht bei Google Play**, und das Release veröffentlicht keinen Android-Build. Mit Flutter aus `mobile/` bauen. |
+| iPhone und iPad | [App Store](https://apps.apple.com/app/id6817223004). Jedes Release lädt seinen Build zu App Store Connect hoch und gibt ihn den internen Testern des Projekts; in den Store kommt er, wenn er dort eingereicht und geprüft ist. iOS 16 oder neuer. |
+| Android | Bei [Google Play](https://play.google.com/store/apps/details?id=work.covey.covey_mobile); Installationen aktualisieren sich selbst. Mit dem Upload-Schlüssel des Projekts und einem Google-Play-Dienstkonto signiert jedes Release die App und gibt sie dort auf eine Spur: Welche, sagt die Repository-Variable `ANDROID_PLAY_TRACK`, ohne sie sind es die internen Tester. Ein eigener Build entsteht aus `mobile/` mit Flutter. |
 | Mac | `covey-app_<Version>_macos.zip`, am GitHub-Release. macOS 12 oder neuer. Sie aktualisiert sich selbst über Sparkle, wenn das Release einen Update-Feed trägt. |
 | Windows | `covey-app_<Version>_windows.zip`, am GitHub-Release. Irgendwohin entpacken und `covey_mobile.exe` starten; einen Installer gibt es nicht. |
 | Linux | Angelegt, kein Paket. Es fehlt die Registrierung von `covey://` (eine `.desktop`-Datei). |
@@ -41,7 +41,7 @@ Die Download-Links im App-Dialog zeigen auf das Release **der eigenen Version de
 
 ## Koppeln
 
-Die App fragt nach keinem Passwort. Gekoppelt wird aus einem angemeldeten Browser:
+Wo die Instanz es anbietet, meldet man sich in der App an: mit Apple, mit Google oder mit E-Mail-Adresse und Passwort. Koppeln lässt sich die App auch aus einem angemeldeten Browser:
 
 1. In der Weboberfläche das Benutzermenü öffnen → **covey-App** → *Mit dieser covey koppeln*, oder **Profil & Einstellungen** → *Mobile App* → **Mobile App koppeln**.
 2. Ein QR-Code erscheint. Er gilt **einmal und fünf Minuten lang**; die Seite zählt herunter und merkt, wenn die App ihn benutzt hat.
@@ -63,7 +63,7 @@ Was auf die Entscheidung eines Menschen wartet, wird in der App entschieden, üb
 
 - **Im Gespräch mit einem Agenten** stehen seine offenen Freigaben (eine Guard-Rail hat eine Aktion angehalten, spec/06) und die offenen Punkte seiner Reviews (spec/21) als Karten über dem Eingabefeld. Eine Freigabe zeigt die Aktion mit genau den Parametern, die freigegeben werden, mit **Freigeben** und **Ablehnen**; steht in den Parametern genau ein Absatz Text, lässt **Text korrigieren** ihn umschreiben und diese Fassung freigeben. Ein offener Punkt hat **Annehmen** (oder **Erledigt**), **Ablehnen** und eine optionale Notiz.
 - **Ein Konfigurationsvorschlag**, aus dem Chat entworfen (#491), ist eine Karte im Gespräch, aus dem er kam: was sich ändert und warum, ein Hinweis, wenn er Zugänge erweitert, und **Annehmen** und **Ablehnen** für den, der entscheiden darf. Alle anderen lesen, wer entscheidet. Hat sich die Konfiguration seit dem Entwurf geändert, sagt die Karte, dass er neu geschrieben oder verworfen werden muss. Den Diff selbst zeigt weiter die Weboberfläche.
-- **Ein Freigabeschritt eines Ablaufs** (#564), der den Menschen nennt, steht im Team-Bereich unter **Wartet auf Sie**, mit einem Knopf je Option.
+- **Ein Freigabeschritt eines Ablaufs** (#564), der den Menschen nennt, steht unter **Team** bei **Wartet auf dich**, mit einem Knopf je Option.
 
 Welche Knöpfe eine Karte anbietet, folgt der Rolle des Sitzes und den Angaben der Instanz — Freigaben und offene Punkte entscheiden `org_admin`, `agent_owner` und `security`, was `ACCESS.md` oder `EGRESS.md` berührt, nehmen nur `org_admin` und `security` an, `controlling` sieht nur die Freigaben. Die Instanz prüft noch einmal; lehnt sie mit 403 ab, sagt die Karte das und bietet nichts mehr an.
 
@@ -86,7 +86,35 @@ Wie die Instanz Firebase erreicht — **direkt** mit einem eigenen Dienstkonto, 
 
 Eine Mitteilung öffnet den Verlauf mit dem Agenten, um den es geht. Die App bietet covey-eigene Mitteilungstöne, den Ton des Systems oder keinen.
 
+## Melden und Blockieren
+
+Das kleine Fähnchen neben einer Nachricht meldet sie, egal ob ein Agent oder ein Mensch sie geschrieben hat. Grund auswählen, bei Bedarf eine Anmerkung dazu, absenden. In der Weboberfläche erscheint das Fähnchen, wenn der Mauszeiger über der Nachricht steht.
+
+- In einer Organisation geht die Meldung an deren Administratoren. Sie bekommen eine Mail, sofern der Mailversand eingerichtet ist, und finden die Meldung unter *Verwaltung → Protokoll → Meldungen*, mit der Nachricht im damaligen Wortlaut.
+- In einem persönlichen Workspace geht sie an die Betreiber der covey-Instanz. Sie sehen die gemeldete Nachricht und sonst nichts aus dem Workspace.
+
+Einen Menschen kannst du außerdem blockieren, beim Melden oder über das Menü eures Gesprächs. Ihr könnt euch dann nicht mehr direkt schreiben, seine Nachrichten in gemeinsamen Gruppen werden dir nicht angezeigt, und du bekommst dafür keine Mitteilungen. *Nicht mehr blockieren* an derselben Stelle macht das rückgängig.
+
+## Die Verwaltung
+
+Die App hat fünf Bereiche: **Team** (live, als Liste, als Organigramm), **Gespräche**, **Aufgaben** (mit den Abläufen), **Wissen** (die Seiten der Agenten, die eigenen Notizen, die Fähigkeiten) und **Verwaltung** mit Regeln, Werkzeugen, Unternehmen, Technik und Installation. Jede Rolle sieht dieselben Seiten wie in der Weboberfläche; die selteneren Bereiche der Verwaltung erscheinen mit dem Detailgrad **Technisch**.
+
+Einiges beginnt im Browser, weil die Instanz dafür eine Browser-Anmeldung verlangt: das eigene Passwort ändern, API-Schlüssel anlegen, ein weiteres Gerät koppeln, das Konto löschen, Single Sign-on vorschreiben und GitHub oder Teams für sich selbst verbinden. Die App sagt das an der jeweiligen Stelle.
+
+## Ordner und Agenten auf dem eigenen Rechner
+
+In der Mac-App hat der Reiter **Dateien** eines Agenten zwei Wege, einen Ordner zu teilen, für alle, die für den Agenten zuständig sind. Der Ordner ist geteilt, sobald er ausgewählt ist, zum Lesen und Schreiben; das Schloss daneben beschränkt ihn auf das Lesen. Der Agent findet ihn unter `~/shared/<Name>`:
+
+- **Ordner teilen.** Der Agent arbeitet ab dann auf diesem Mac. Der Ordner wird nicht zu covey kopiert; was der Agent liest, geht wie immer an sein Sprachmodell. Das läuft, solange die covey-App geöffnet ist; dazwischen warten Nachrichten. Docker ist nicht nötig: Ohne Docker läuft der Agent in der Sandbox von macOS und sieht sein eigenes Verzeichnis und die geteilten Ordner, sonst nichts vom Mac. In Docker, wenn es läuft, hat er mehr Werkzeuge, zum Beispiel einen Browser.
+- **Mit covey abgleichen.** Die App hält eine Kopie im Home des Agenten aktuell, höchstens 20.000 Dateien und 10 GB, 64 MB je Datei. Der Agent arbeitet damit, ob der Mac an ist oder nicht. Eine auf beiden Seiten geänderte Datei bleibt in beiden Fassungen erhalten, und was der Agent löscht, landet im Papierkorb des Macs.
+
+Die Administration kann den ersten Weg abschalten: **Verwaltung → Administration**, Reiter **Profil**, **Eigene Rechner**. Ein Grund dafür: Wem ein Rechner gehört, der kann dort alles lesen, was der Agent bei sich hat, während der Arbeit auch dessen Zugänge.
+
+Das Profil des Agenten nennt den Rechner, auf dem er arbeitet, und verschiebt ihn zurück in die Cloud, in der App wie in der Weboberfläche. Wie viel Arbeitsspeicher und wie viele Kerne ein Agent vom Mac bekommt, steht in den Einstellungen der App, auf der technischen Stufe. Der Build für den Mac App Store kann nichts davon, die Windows-App noch nicht.
+
 ## Einen Agenten anrufen (Test)
+
+**Nicht in den veröffentlichten Apps.** Das Anrufen bleibt draußen, bis es gut genug ist. Zum Ausprobieren baut man die Mac-App aus `mobile/` mit `--dart-define=COVEY_CALLS=true`; dieser Abschnitt beschreibt diesen Build.
 
 Auf dem Mac hat der Verlauf mit einem Agenten einen **Anrufen**-Knopf (⌘⇧C). Der Anruf füllt das Fenster mit dem Gesicht des Agenten, das zuhört, nachdenkt und spricht; die Person redet, und der Agent antwortet laut. Es ist ein Test: nur auf dem Mac, geschaltet unter **Einstellungen → Anrufe (Test)**, voreingestellt an, für dieses Gerät allein.
 
@@ -108,10 +136,10 @@ Die App ist eine Codebasis, aber mehrere Funktionen beruhen auf macOS-Schnittste
 | Diktat in der App | ja | ja | ja | ja |
 | Überall diktieren (globales Tastenkürzel) | — | — | ja | — |
 | Aktivitätsprotokoll | — | — | ja | — |
-| Einen Agenten anrufen (Test) | — | — | ja | — |
+| Ordner teilen, Agenten auf diesem Rechner | — | — | ja | — |
 | Der eigene Ton des Computers neben dem Mikrofon in einer Notiz | — | — | ja | — |
 | Eine Audiodatei in eine Notiz transkribieren | ja | ja | ja | — |
-| Sich selbst aktualisieren | TestFlight, für Tester | — | Sparkle | — |
+| Sich selbst aktualisieren | App Store | Google Play | Sparkle | — |
 
 Das Diktat wird auf dem Gerät mit sherpa-onnx erkannt; das Sprachmodell kommt von der Instanz, wenn zum ersten Mal jemand diktiert ([Sprachmodell](operations.md#sprachmodell)).
 
@@ -120,5 +148,5 @@ Das Diktat wird auf dem Gerät mit sherpa-onnx erkannt; das Sprachmodell kommt v
 ## Weiter
 
 - [`mobile/README.md`](../../../mobile/README.md) — die App bauen und an ihr arbeiten, die Desktop-Builds, die Firebase-Konfiguration
-- [`spec/27-mobile-app.md`](../../../spec/27-mobile-app.md) — was die App ist, was sie nicht ist, was sie nie tun darf
+- [`spec/27-mobile-app.md`](../../../spec/27-mobile-app.md) — was die App abdeckt und was sie nie tun darf
 - [Betrieb](operations.md#push-mitteilungen) — Push, App-Links, das Sprachmodell

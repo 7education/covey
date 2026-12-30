@@ -1,12 +1,15 @@
-import { useState } from "react";
+import { useConfigClosed } from "../components/ConfigSource";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { useChatLevel } from "../level";
 import { Link } from "react-router";
 import {
   api,
   decideApproval,
   decideImprovement,
   inbox,
+  post,
   type Agent,
   type Approval,
   type ImprovementItem,
@@ -16,6 +19,7 @@ import {
 import { Markdown } from "../components/Markdown";
 import { FileDiff } from "../components/FileDiff";
 import { canManage } from "./agent/roles";
+import { KaufAnsicht, kaufBetrag, kaufVon } from "../team/Wallet";
 
 /* The inbox: everything that waits for the decision of a human.
 
@@ -77,7 +81,7 @@ export default function Inbox({ me }: { me: Principal }) {
   return (
     <div>
       <div className="flex items-baseline gap-3 mb-1 flex-wrap">
-        <h1 className="text-[22px]">{t("inbox.title")}</h1>
+        <h1 className="page-title">{t("inbox.title")}</h1>
         <span className="muted">{t("inbox.open", { count: offen })}</span>
         <div className="flex items-center gap-3 ml-auto">
           <select value={agent} onChange={(e) => setAgent(e.target.value)} aria-label={t("inbox.filterAgent")}>
@@ -200,19 +204,34 @@ function EntryRow({ entry, me }: { entry: InboxEntry; me: Principal }) {
   return (
     <button className="inbox-row" onClick={() => setOpen(true)}>
       <span className={`badge state st-${entry.status}`}>{t(`inbox.status.${entry.status}`, entry.status)}</span>
-      <span className="flex-1 min-w-0 truncate text-sm">{entry.title}</span>
+      <span className="flex-1 min-w-0 truncate text-sm"><EintragTitel entry={entry} /></span>
       <span className="muted text-xs mono">{entry.agent_slug}</span>
       <span className="muted text-xs">{new Date(entry.created_at).toLocaleDateString(locale)}</span>
     </button>
   );
 }
 
-export function EntryCard({ entry, me, onCollapse }: { entry: InboxEntry; me: Principal; onCollapse?: () => void }) {
+export function EntryCard({
+  entry,
+  me,
+  onCollapse,
+  imGespraech,
+  nach,
+}: {
+  entry: InboxEntry;
+  me: Principal;
+  onCollapse?: () => void;
+  /** Inside a conversation the parameters of an approval are folded away. */
+  imGespraech?: boolean;
+  /** What stands in the row of an approval's buttons, after them — the team
+   *  page puts the way to the conversation there. */
+  nach?: React.ReactNode;
+}) {
   if (entry.type === "approval" && entry.approval) {
-    return <ApprovalCard entry={entry} approval={entry.approval} me={me} onCollapse={onCollapse} />;
+    return <ApprovalCard entry={entry} approval={entry.approval} me={me} onCollapse={onCollapse} imGespraech={imGespraech} nach={nach} />;
   }
   if (entry.type === "question" && entry.question) {
-    return <QuestionCard entry={entry} text={entry.question.text} onCollapse={onCollapse} />;
+    return <QuestionCard entry={entry} me={me} text={entry.question.text} onCollapse={onCollapse} />;
   }
   if (entry.item) return <ItemCard entry={entry} item={entry.item} me={me} onCollapse={onCollapse} />;
   return null;
@@ -220,24 +239,101 @@ export function EntryCard({ entry, me, onCollapse }: { entry: InboxEntry; me: Pr
 
 // QuestionCard: an agent asked a person and waits (#797). The answer belongs
 // in its conversation, beside what led to the question — the card leads
-// there instead of answering without that context.
-function QuestionCard({ entry, text, onCollapse }: { entry: InboxEntry; text: string; onCollapse?: () => void }) {
+// there instead of answering without that context. One that has become
+// pointless is discarded here (#891): the task behind it ends unanswered.
+function QuestionCard({
+  entry,
+  me,
+  text,
+  onCollapse,
+}: {
+  entry: InboxEntry;
+  me: Principal;
+  text: string;
+  onCollapse?: () => void;
+}) {
   const { t } = useTranslation();
+  const qc = useQueryClient();
+  const discard = useMutation({
+    mutationFn: () => post(`/tasks/${entry.question!.task_id || entry.id}/cancel`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["inbox"] });
+      qc.invalidateQueries({ queryKey: ["backlog"] });
+    },
+  });
+  const title = entry.title.length > 80 ? `${entry.title.slice(0, 80)}…` : entry.title;
   return (
     <div className="card mb-2">
       <CardHead entry={entry} kindLabel={t("inbox.type.question")} kindClass="kind-question" onCollapse={onCollapse} />
       <div className="muted text-xs mb-2">{t("inbox.agentAsks")}</div>
-      <div className="text-sm mb-2" style={{ maxWidth: 780, whiteSpace: "pre-wrap" }}>
-        {text}
+      <Folded>
+        <Markdown text={text} />
+      </Folded>
+      <div className="flex gap-2 items-center flex-wrap">
+        <Link to={`/team/${entry.agent_id}`} className="btn sm primary">
+          {t("inbox.answerInThread")}
+        </Link>
+        {(entry.can_decide ?? canManage(me.Role)) && (
+          <button
+            className="btn sm"
+            disabled={discard.isPending}
+            onClick={() => {
+              const ask = `${t("agent.backlog.discardConfirm", { title })}\n\n${t("inbox.discardLead")}`;
+              if (window.confirm(ask)) discard.mutate();
+            }}
+          >
+            {t("agent.backlog.discard")}
+          </button>
+        )}
       </div>
-      <Link to={`/team/${entry.agent_id}`} className="btn sm primary">
-        {t("inbox.answerInThread")}
-      </Link>
+      {discard.isError && (
+        <div role="alert" className="text-xs mt-2" style={{ color: "var(--text-danger)" }}>
+          {(discard.error as Error).message}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Folded cuts a long text to a few lines until somebody asks for the rest.
+// What fits stands as it is, without a button.
+function Folded({ children }: { children: React.ReactNode }) {
+  const { t } = useTranslation();
+  const box = useRef<HTMLDivElement>(null);
+  const [long, setLong] = useState(false);
+  const [all, setAll] = useState(false);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || all) return;
+    const measure = () => setLong(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [all, children]);
+  return (
+    <div className="mb-2" style={{ maxWidth: 780 }}>
+      <div ref={box} className={`frage-text${all ? "" : " kurz"}${long && !all ? " mehr" : ""}`}>
+        {children}
+      </div>
+      {long && (
+        <button className="tm-prof-link leise" aria-expanded={all} onClick={() => setAll((v) => !v)}>
+          {t(all ? "team.profil.weniger" : "team.profil.mehr")}
+        </button>
+      )}
     </div>
   );
 }
 
 // CardHead is the shared header line of both kinds: where from, about whom, when.
+/** A purchase is named by amount and shop, anything else as the server says. */
+export function EintragTitel({ entry }: { entry: InboxEntry }) {
+  const { t, i18n } = useTranslation();
+  const kauf = kaufVon(entry.approval);
+  return <>{kauf ? t("wallet.at", { amount: kaufBetrag(kauf, i18n.language), site: kauf.site }) : entry.title}</>;
+}
+
 function CardHead({
   entry,
   kindLabel,
@@ -254,7 +350,7 @@ function CardHead({
   return (
     <div className="flex items-baseline gap-2 mb-1 flex-wrap">
       <span className={`badge ${kindClass}`}>{kindLabel}</span>
-      <strong className="text-sm">{entry.title}</strong>
+      <strong className="text-sm"><EintragTitel entry={entry} /></strong>
       <Link to={`/agents/${entry.agent_id}`} className="muted text-xs">
         {entry.agent_name}
       </Link>
@@ -275,13 +371,18 @@ function ApprovalCard({
   approval,
   me,
   onCollapse,
+  imGespraech,
+  nach,
 }: {
   entry: InboxEntry;
   approval: Approval;
   me: Principal;
   onCollapse?: () => void;
+  imGespraech?: boolean;
+  nach?: React.ReactNode;
 }) {
   const { t } = useTranslation();
+  const level = useChatLevel();
   const qc = useQueryClient();
   const decide = useMutation({
     mutationFn: ({ approve, text }: { approve: boolean; text?: string }) =>
@@ -294,32 +395,47 @@ function ApprovalCard({
   // The agent's own prose inside the parameters. Only a single passage can be
   // corrected in place — with two, it would not be clear which one the reviewer
   // rewrote, and a pair that names the wrong half teaches the wrong thing.
-  const original = loneProse(approval.params);
+  const kauf = kaufVon(approval);
+  const original = kauf ? "" : loneProse(approval.params);
   const [text, setText] = useState<string | null>(null);
   const changed = text !== null && text.trim() !== "" && text.trim() !== original.trim();
 
+  const inhalt = kauf ? (
+    <KaufAnsicht kauf={kauf} name={entry.agent_name} />
+  ) : original && entry.pending && darf ? (
+    <>
+      {/* Correcting instead of only refusing. A reviewer who disliked one
+          sentence had to send the agent back to guess — and the pair that
+          falls out of an edit is what a voice learns from (spec/24). */}
+      <textarea
+        className="mb-1"
+        rows={Math.min(14, Math.max(4, original.split("\n").length + 2))}
+        style={{ width: "100%" }}
+        value={text ?? original}
+        onChange={(e) => setText(e.target.value)}
+      />
+      <div className="muted text-xs mb-2">{t("approvals.editHint")}</div>
+    </>
+  ) : (
+    <pre className="diff-body mb-2" style={{ padding: "6px 10px" }}>
+      {JSON.stringify(approval.params, null, 2)}
+    </pre>
+  );
+
   return (
     <div className="card mb-2">
-      <CardHead entry={entry} kindLabel={t("inbox.type.approval")} kindClass="kind-approval" onCollapse={onCollapse} />
+      <CardHead entry={entry} kindLabel={t(kauf ? "wallet.purchase" : "inbox.type.approval")} kindClass="kind-approval" onCollapse={onCollapse} />
       <div className="muted text-xs mb-2">{t("inbox.agentWaiting")}</div>
-      {original && entry.pending && darf ? (
-        <>
-          {/* Correcting instead of only refusing. A reviewer who disliked one
-              sentence had to send the agent back to guess — and the pair that
-              falls out of an edit is what a voice learns from (spec/24). */}
-          <textarea
-            className="mb-1"
-            rows={Math.min(14, Math.max(4, original.split("\n").length + 2))}
-            style={{ width: "100%" }}
-            value={text ?? original}
-            onChange={(e) => setText(e.target.value)}
-          />
-          <div className="muted text-xs mb-2">{t("approvals.editHint")}</div>
-        </>
+      {/* What exactly is asked for, as the platform names it: the action and
+          its parameters on one line — for whoever reads at that level. */}
+      {imGespraech && level === "tech" && <div className="tm-karte-tech mono">{techZeile(approval)}</div>}
+      {imGespraech && !kauf ? (
+        <details className="tm-entwurf-text-auf">
+          <summary>{original ? t("approvals.showDraft") : t("approvals.showDetails")}</summary>
+          {inhalt}
+        </details>
       ) : (
-        <pre className="diff-body mb-2" style={{ padding: "6px 10px" }}>
-          {JSON.stringify(approval.params, null, 2)}
-        </pre>
+        inhalt
       )}
       {entry.pending && darf && (
         <div className="flex items-center gap-2">
@@ -333,11 +449,27 @@ function ApprovalCard({
           <button className="btn sm danger" disabled={decide.isPending} onClick={() => decide.mutate({ approve: false })}>
             {t("approvals.deny")}
           </button>
+          {nach}
           {decide.isError && <span className="danger-text text-xs">{(decide.error as Error).message}</span>}
         </div>
       )}
+      {!(entry.pending && darf) && nach}
     </div>
   );
+}
+
+/* An approval on one line: the action identifier and its short parameters.
+   Long values — the prose a reviewer reads in the draft — are left out. */
+function techZeile(approval: Approval): string {
+  const p = approval.params;
+  const teile =
+    p && typeof p === "object" && !Array.isArray(p)
+      ? Object.entries(p as Record<string, unknown>)
+          .map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)] as const)
+          .filter(([, v]) => v !== undefined && v.length <= 60)
+          .map(([k, v]) => `${k}=${v}`)
+      : [];
+  return [approval.action, ...teile].join(" · ");
 }
 
 /* The one piece of prose in an action's parameters, or nothing.
@@ -379,12 +511,16 @@ function ItemCard({
     onSuccess: () => qc.invalidateQueries({ queryKey: ["inbox"] }),
   });
 
+  // Accepting a proposal writes the configuration, and that may come from a
+  // repository (#915): then it is carried over there and rejected here.
+  const closed = useConfigClosed() && item.kind === "proposal";
   const konflikt = (item.conflicts?.length ?? 0) > 0;
   // Who may decide: the depth of the proposal decides it, not the
   // click. If it touches ACCESS.md or EGRESS.md, security decides.
   const darfEntscheiden = canManage(me.Role) || me.Role === "security";
   const darfAnnehmen =
     darfEntscheiden &&
+    !closed &&
     !konflikt &&
     (!item.needs_security || me.Role === "org_admin" || me.Role === "security");
 
@@ -454,7 +590,7 @@ function ItemCard({
           <button
             className="btn sm primary"
             disabled={!darfAnnehmen || decide.isPending}
-            title={darfAnnehmen ? undefined : t(konflikt ? "improvements.blockedConflict" : "improvements.blockedSecurity")}
+            title={darfAnnehmen ? undefined : t(closed ? "configSource.proposal" : konflikt ? "improvements.blockedConflict" : "improvements.blockedSecurity")}
             onClick={() => decide.mutate(true)}
           >
             {item.kind === "proposal" ? t("improvements.accept") : t("improvements.done")}
@@ -462,6 +598,7 @@ function ItemCard({
           <button className="btn sm danger" disabled={decide.isPending} onClick={() => decide.mutate(false)}>
             {t("improvements.reject")}
           </button>
+          {closed && <span className="muted text-xs">{t("configSource.proposal")}</span>}
           {decide.isError && <span className="danger-text text-xs">{(decide.error as Error).message}</span>}
         </div>
       )}

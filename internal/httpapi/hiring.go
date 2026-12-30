@@ -24,7 +24,31 @@ import (
 // setup and the People department need it too; the interface asks here so that
 // there is one pool and not two that drift apart (spec/20).
 func (s *Server) handleRollName(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, agents.RollName(langFrom(r)))
+	// The body is what the agent is for (#901): in a POST, because a description
+	// has no business in an address that ends up in logs. The GET is what an
+	// app from before asks with.
+	var in struct {
+		For string `json:"for"`
+	}
+	if r.Method == http.MethodPost {
+		if err := readJSON(r, &in); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid body")
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, s.rollName(r, in.For))
+}
+
+// rollName proposes a name that fits the work and nobody in the organisation carries the first half
+// of. A list that cannot be read costs that comparison, not the name.
+func (s *Server) rollName(r *http.Request, work string) agents.RolledName {
+	var taken []string
+	if list, err := s.Registry.List(r.Context(), principalFrom(r).OrgID); err == nil {
+		for _, a := range list {
+			taken = append(taken, a.DisplayName)
+		}
+	}
+	return agents.RollName(langFrom(r), work, taken...)
 }
 
 func (s *Server) handleHire(w http.ResponseWriter, r *http.Request) {
@@ -137,7 +161,7 @@ func (s *Server) handleHiringBrief(w http.ResponseWriter, r *http.Request) {
 	}
 	body := s.briefBody(ctx, p, langFrom(r), in.Description, in.Department, in.Supervisor, in.Runtime)
 
-	task, err := s.Backlog.Create(ctx, p.OrgID, people.ID, title, body, "wizard", 3)
+	task, err := s.Backlog.CreateBy(ctx, p.OrgID, people.ID, p.ID, title, body, "wizard", 3)
 	if err != nil {
 		mapErr(w, err)
 		return
@@ -212,7 +236,7 @@ func (s *Server) briefBody(ctx context.Context, p identity.Principal, lang, desc
 
 	var enabled []string
 	if s.Targets != nil {
-		if plugins, err := s.Targets.List(ctx, p.OrgID); err == nil {
+		if plugins, err := s.Targets.ListForAgents(ctx, p.OrgID); err == nil {
 			for _, pl := range plugins {
 				if pl.Enabled {
 					enabled = append(enabled, pl.Name)

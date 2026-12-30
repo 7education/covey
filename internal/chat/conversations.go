@@ -148,6 +148,12 @@ type Message struct {
 	/* The files the message carries (#586), without their bytes; written
 	   with the message by Post, read with it everywhere. */
 	Attachments []Attachment `json:"attachments,omitempty"`
+	/* Read with the message, never written: the short answers the agent
+	   offers beside its question (#903), out of Meta. */
+	Suggestions []string `json:"suggestions,omitempty"`
+	/* Set for one reader, never written: a person they have blocked wrote
+	   this (#1033), and what it said is left out. */
+	Blocked bool `json:"blocked,omitempty"`
 }
 
 // ProposalCard is a configuration proposal as a conversation shows it
@@ -372,6 +378,7 @@ func scanMessages(rows pgx.Rows) ([]Message, error) {
 			&m.TaskTitle, &m.TaskState, &m.Report, &m.Attachments); err != nil {
 			return nil, err
 		}
+		m.Suggestions = suggestionsIn(m.Meta)
 		out = append(out, m)
 	}
 	return out, rows.Err()
@@ -514,6 +521,16 @@ func (s *Store) LinkTask(ctx context.Context, id, taskID uuid.UUID) error {
 	return err
 }
 
+// MarkAnswer records that this message answered the question a task was
+// parked on (#902), as a message written as an answer is marked from the
+// start (#638).
+func (s *Store) MarkAnswer(ctx context.Context, id, taskID, questionID uuid.UUID) error {
+	_, err := s.pool.Exec(ctx, `UPDATE conversation_messages SET task_id = $2,
+		meta = coalesce(meta, '{}'::jsonb) || jsonb_build_object('answer_to', $2::uuid::text, 'question', $3::uuid::text)
+		WHERE id = $1`, id, taskID, questionID)
+	return err
+}
+
 /*
 Liegengeblieben holt die Nachrichten, die beim letzten Mal keine
 
@@ -547,12 +564,15 @@ func (s *Store) Liegengeblieben(ctx context.Context, limit int) ([]Message, erro
 
 // MarkRead moves the person's point in the conversation to at — forward
 // only, and never past now. The reader sends the time of the newest message
-// it has shown, so one that arrives in between stays unread.
-func (s *Store) MarkRead(ctx context.Context, id, humanID uuid.UUID, at time.Time) error {
-	_, err := s.pool.Exec(ctx, `UPDATE conversation_members
+// it has shown, so one that arrives in between stays unread. Answers whether
+// the point moved: only that is news to the person's other devices (#930), and
+// an event for a repeated mark would have every open thread mark itself again.
+func (s *Store) MarkRead(ctx context.Context, id, humanID uuid.UUID, at time.Time) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE conversation_members
 		SET last_read_at = greatest(coalesce(last_read_at, '-infinity'), least($3::timestamptz, now())), changed_at = now()
-		WHERE conversation_id = $1 AND member_kind = 'human' AND member_id = $2`, id, humanID, at)
-	return err
+		WHERE conversation_id = $1 AND member_kind = 'human' AND member_id = $2
+		  AND (last_read_at IS NULL OR last_read_at < least($3::timestamptz, now()))`, id, humanID, at)
+	return err == nil && tag.RowsAffected() > 0, err
 }
 
 // SetMuted: a muted conversation is not pushed. It stays in the list and
@@ -578,13 +598,15 @@ type Summary struct {
 }
 
 /* unreadCount counts the messages after the member's point, not the member's
- * own, and stops at UnreadCap. It reads the page index backwards from the
+ * own nor those of a person they blocked (#1033), and stops at UnreadCap. It reads the page index backwards from the
  * newest message, so it costs at most UnreadCap index entries. */
 const unreadCount = `(SELECT count(*) FROM (
 		SELECT 1 FROM conversation_messages um
 		 WHERE um.conversation_id = cm.conversation_id
 		   AND um.created_at > coalesce(cm.last_read_at, cm.joined_at)
 		   AND NOT (um.author_kind = cm.member_kind AND um.author_id = cm.member_id)
+		   AND NOT (um.author_kind = 'human' AND EXISTS (SELECT 1 FROM human_blocks b
+		            WHERE b.blocker_id = cm.member_id AND b.blocked_id = um.author_id))
 		 ORDER BY um.created_at DESC LIMIT 100) u)` // LIMIT = UnreadCap
 
 // List reads the person's conversations, newest first.

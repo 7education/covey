@@ -3,6 +3,7 @@ package runner
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -21,6 +22,7 @@ import (
 	"covey/internal/engines"
 	"covey/internal/homestore"
 	"covey/internal/sandbox"
+	"covey/internal/workspace"
 )
 
 // Docker starts coveyd in a container — real isolation at the namespace level
@@ -85,6 +87,14 @@ type Docker struct {
 	// an enforcement point, not a database client (spec/16, "Trust boundary").
 	// The runner token is added from EgressRunnerToken.
 	EgressProxyEnv map[string]string
+
+	// Shares are the folders of this host an agent gets (#885), and Takes says
+	// which agents this host carries at all. Both are answered here, from what
+	// its owner said on this machine: the control plane names no path of a
+	// host, and on a personal computer it does not choose the agent either.
+	// nil = no folders, and every agent.
+	Shares func(agentID uuid.UUID) []Share
+	Takes  func(agentID uuid.UUID) bool
 
 	// Engines and EngineStore carry the engine catalogue (spec/26): where an
 	// engine's binary comes from when the workplace image does not carry it.
@@ -269,6 +279,9 @@ func adopt(bestand bool, home string) (int, bool) {
 // The second return value is what came up beside the sandbox — empty for an
 // agent that declared no services.
 func (p *Docker) Start(ctx context.Context, spec StartSandbox) (string, []sandbox.ServiceRun, error) {
+	if p.Takes != nil && !p.Takes(spec.AgentID) {
+		return "", nil, errors.New("this computer does not carry this agent — its owner has not put it here")
+	}
 	// The home is where THIS host keeps it. A path in the start used to be
 	// honoured here; nothing ever set it, and a control plane that did would
 	// have bind-mounted an arbitrary path of the runner host — and synced a
@@ -354,6 +367,14 @@ func (p *Docker) Start(ctx context.Context, spec StartSandbox) (string, []sandbo
 		"-e", "HOME=" + sandboxHome,
 		"-e", "COVEY_HOME=" + sandboxHome,
 	}
+	if p.Shares != nil {
+		mounts, err := shareMounts(p.Shares(spec.AgentID))
+		if err != nil {
+			p.removeServices(context.WithoutCancel(ctx), spec.AgentID)
+			return "", nil, err
+		}
+		args = append(args, mounts...)
+	}
 	args = append(args, p.confinement()...)
 
 	switch p.EgressIsolation {
@@ -369,7 +390,8 @@ func (p *Docker) Start(ctx context.Context, spec StartSandbox) (string, []sandbo
 		}
 		proxyURL := egressURLWithCreds("http://"+egressProxyAlias+":8888", spec.AgentID.String(), spec.EgressToken)
 		args = append(args, "--network", egressNetworkFor(p.RunnerID))
-		for _, e := range proxyEnvVars(proxyURL, "localhost,127.0.0.1,::1") {
+		for _, e := range append(proxyEnvVars(proxyURL, "localhost,127.0.0.1,::1"),
+			gradleProxyEnv(spec.AgentID.String(), spec.EgressToken)) {
 			args = append(args, "-e", e)
 		}
 	default:
@@ -406,7 +428,7 @@ func (p *Docker) Start(ctx context.Context, spec StartSandbox) (string, []sandbo
 	}
 
 	for k, v := range spec.Env {
-		if k == "COVEY_WS_URL" {
+		if k == "COVEY_WS_URL" || k == workspace.EngineURLEnv {
 			v = rewriteLoopbackForDocker(v)
 		}
 		args = append(args, "-e", k+"="+v)
@@ -606,7 +628,8 @@ func (p *Docker) Check(ctx context.Context, req Check) ([]string, map[string]boo
 		if out, err := exec.CommandContext(ctx, p.docker(), "image", "inspect", p.EgressProxyImage).CombinedOutput(); err != nil {
 			problems = append(problems, fmt.Sprintf(
 				"egress proxy image %q is missing, and hard isolation needs it — "+
-					"build it once: `docker build -f Dockerfile.egress -t %s .` (%s)",
+					"build it once: `docker build -f Dockerfile.egress -t %s .`, "+
+					"or name covey's own image in COVEY_EGRESS_PROXY_IMAGE (%s)",
 				p.EgressProxyImage, p.EgressProxyImage, firstLine(string(out), err)))
 		}
 	}
@@ -760,12 +783,34 @@ func egressURLWithCreds(base, agentID, token string) string {
 
 // proxyEnvVars returns the HTTP(S)_PROXY/NO_PROXY variables (upper and lower
 // case, because tools read sometimes one, sometimes the other).
+//
+// Node reads them only when it is told to: without NODE_USE_ENV_PROXY its fetch
+// and http(s) dial directly, and SevenCode is a Node program (#1004).
 func proxyEnvVars(proxyURL, noProxy string) []string {
 	return []string{
 		"HTTP_PROXY=" + proxyURL, "http_proxy=" + proxyURL,
 		"HTTPS_PROXY=" + proxyURL, "https_proxy=" + proxyURL,
 		"NO_PROXY=" + noProxy, "no_proxy=" + noProxy,
+		"NODE_USE_ENV_PROXY=1",
 	}
+}
+
+// gradleProxyEnv points Gradle at the proxy. The JVM reads neither HTTPS_PROXY
+// nor the credentials in it, so without this a build at the hard level reaches
+// nothing (#1011).
+//
+// GRADLE_OPTS and not JAVA_TOOL_OPTIONS, which would cover every JVM: the JVM
+// prints that one to stderr at each start, and the sandbox's proxy token with
+// it, into the recording. The last option is what lets the wrapper's download
+// answer the proxy's challenge at all; Java refuses to by default.
+func gradleProxyEnv(agentID, token string) string {
+	var opts []string
+	for _, scheme := range []string{"http", "https"} {
+		opts = append(opts,
+			"-D"+scheme+".proxyHost="+egressProxyAlias, "-D"+scheme+".proxyPort=8888",
+			"-D"+scheme+".proxyUser="+agentID, "-D"+scheme+".proxyPassword="+token)
+	}
+	return "GRADLE_OPTS=" + strings.Join(append(opts, "-Djdk.http.auth.tunneling.disabledSchemes="), " ")
 }
 
 // cooperativeNoProxy is the NO_PROXY list of the cooperative mode: loopback,
@@ -825,12 +870,12 @@ func (p *Docker) ensureEgressNetwork(ctx context.Context) error {
 func (p *Docker) ensureEgressProxy(ctx context.Context) error {
 	name := egressProxyNameFor(p.RunnerID)
 
+	// Held until the proxy stands: agents starting together would otherwise
+	// remove each other's container halfway (#1015).
 	p.proxyMu.Lock()
-	fresh := p.proxyFresh
-	p.proxyFresh = true
-	p.proxyMu.Unlock()
+	defer p.proxyMu.Unlock()
 
-	if fresh {
+	if p.proxyFresh {
 		// Already renewed in this process — from here on, running is enough.
 		out, _ := exec.CommandContext(ctx, p.docker(), "inspect", "-f", "{{.State.Running}}", name).Output()
 		if strings.TrimSpace(string(out)) == "true" {
@@ -860,7 +905,9 @@ func (p *Docker) ensureEgressProxy(ctx context.Context) error {
 		args = append(args, "-e", k+"="+v)
 	}
 	args = append(args, "-e", "COVEY_RUNNER_TOKEN="+p.EgressRunnerToken)
-	args = append(args, image)
+	// The subcommand is named although covey-egress's entrypoint already ends in
+	// it: covey's own image then serves as the proxy as well (#1011).
+	args = append(args, image, "egress-proxy")
 	if runOut, err := exec.CommandContext(ctx, p.docker(), args...).CombinedOutput(); err != nil {
 		msg := strings.TrimSpace(string(runOut))
 		if strings.Contains(msg, "No such image") || strings.Contains(msg, "Unable to find image") {
@@ -876,6 +923,7 @@ func (p *Docker) ensureEgressProxy(ctx context.Context) error {
 			return fmt.Errorf("attach egress proxy to the bridge network: %v: %s", err, msg)
 		}
 	}
+	p.proxyFresh = true
 	return nil
 }
 

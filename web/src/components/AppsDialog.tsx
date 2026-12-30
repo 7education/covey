@@ -11,8 +11,8 @@ import { NavIcon } from "./navicons";
    stays unlinked: a link that ends in "not found" is worse than a sentence
    that says so. Whoever publishes it sets the address here. */
 export const stores: { ios: string | null; android: string | null } = {
-  ios: null, // https://apps.apple.com/app/id6817223004 once it has passed review
-  android: null, // https://play.google.com/store/apps/details?id=work.covey.covey_mobile
+  ios: "https://apps.apple.com/app/id6817223004",
+  android: "https://play.google.com/store/apps/details?id=work.covey.covey_mobile",
 };
 
 export default function AppsDialog({ onClose }: { onClose: () => void }) {

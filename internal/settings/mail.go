@@ -145,6 +145,15 @@ func (s *Store) SetSecret(ctx context.Context, key, value string, by *uuid.UUID)
 			return err
 		}
 	}
+	switch key {
+	case PersonalAPIKey, PersonalSubscription, PersonalSharedSubscription, PersonalEndpointToken,
+		ConnectGoogleSecret, ConnectMicrosoftSecret, MessengerTelegramToken,
+		SigninGoogleSecret, SigninApplePrivateKey:
+		value = strings.TrimSpace(value)
+		if err := validate(key, value); err != nil {
+			return err
+		}
+	}
 	if value == "" {
 		_, err := s.pool.Exec(ctx,
 			`INSERT INTO system_settings (key, value, nonce, ciphertext, updated_by, updated_at)
@@ -172,6 +181,20 @@ func (s *Store) SetSecret(ctx context.Context, key, value string, by *uuid.UUID)
 // GetSecret opens a sealed value. Only the code calls this — the API never
 // does.
 func (s *Store) GetSecret(ctx context.Context, key string) (string, error) {
+	return s.getSecret(ctx, key, nil)
+}
+
+// GetSecretFor opens only a secret stored by this account. Check the owner
+// in the same read as the ciphertext so rotating the token between two
+// reads cannot send a different operator's token to a sandbox.
+func (s *Store) GetSecretFor(ctx context.Context, key string, account uuid.UUID) (string, error) {
+	if account == uuid.Nil {
+		return "", nil
+	}
+	return s.getSecret(ctx, key, &account)
+}
+
+func (s *Store) getSecret(ctx context.Context, key string, owner *uuid.UUID) (string, error) {
 	if !Secrets[key] {
 		return "", fmt.Errorf("%w: %s is not a secret setting", ErrUnknownKey, key)
 	}
@@ -180,7 +203,8 @@ func (s *Store) GetSecret(ctx context.Context, key string) (string, error) {
 	}
 	var nonce, ct []byte
 	err := s.pool.QueryRow(ctx,
-		`SELECT nonce, ciphertext FROM system_settings WHERE key=$1`, key).Scan(&nonce, &ct)
+		`SELECT nonce, ciphertext FROM system_settings WHERE key=$1 AND ($2::uuid IS NULL OR updated_by=$2)`,
+		key, owner).Scan(&nonce, &ct)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && len(ct) == 0) {
 		return "", nil
 	}

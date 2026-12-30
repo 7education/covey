@@ -28,8 +28,8 @@ import (
  * A call speaks an agent's replies with one voice source: the
  * organisation's voice provider, an OpenAI-compatible speech server —
  * POST /v1/audio/speech and, when an admin allows it,
- * POST /v1/audio/transcriptions. The default is educa AI: an organisation
- * that already holds an educa token for its engine speaks through educa AI
+ * POST /v1/audio/transcriptions. The default is Seven AI: an organisation
+ * that already holds an educa token for its engine speaks through Seven AI
  * without further setup; its own base URL and key override that. Without
  * either, the apps speak with the system's synthesis. The app never reaches
  * the provider itself — the control plane holds the key and hands back
@@ -50,7 +50,7 @@ const (
 	voiceProviderTestTimeout = 20 * time.Second
 )
 
-// Defaults of the OpenAI dialect educa AI speaks.
+// Defaults of the OpenAI dialect Seven AI speaks.
 const (
 	defaultSpeechVoice     = "DEFAULT_VOICE"
 	defaultTranscribeModel = "whisper-1"
@@ -62,7 +62,7 @@ const (
 // that numbers, times and emojis come out as words.
 const voiceProviderTestText = "This is a test of the voice provider 🎙️ – ticket #481, €1,250.50, on 2026-09-30 at 10:30."
 
-// The organisation secrets an educa AI endpoint is reached with — the ones
+// The organisation secrets a Seven AI endpoint is reached with — the ones
 // the educa-ai engine uses (internal/daemon/runtime_educa.go). The contract
 // seat first: it is paid for either way, the API token is billed per use.
 var educaSecrets = []string{"educa_seat_token", "educa_api_token"}
@@ -82,7 +82,7 @@ func newSynthLimiter() *webhookLimiter {
 }
 
 // voiceProvider is where a request goes: the organisation's own server, or
-// its educa AI endpoint.
+// its Seven AI endpoint.
 type voiceProvider struct {
 	settings org.VoiceProvider
 	base     string
@@ -111,7 +111,7 @@ func (e voiceProvider) request(ctx context.Context, method, path string, body io
 	return req, nil
 }
 
-// educaBaseURL is the educa AI endpoint the control plane reaches: the
+// educaBaseURL is the Seven AI endpoint the control plane reaches: the
 // hosted one, or COVEY_EDUCA_BASE_URL — the variable the engine reads in
 // the sandbox, read here in the control plane's own environment.
 func educaBaseURL() string {
@@ -149,13 +149,52 @@ func (s *Server) voiceProviderOf(ctx context.Context, orgID uuid.UUID) (voicePro
 		e.base, e.key, e.source = st.BaseURL, s.secretValue(ctx, orgID, org.VoiceProviderKey), "own"
 		return e, nil
 	}
+	elsewhere := s.educaTokensOfOtherEndpoints(ctx, orgID)
 	for _, name := range educaSecrets {
+		if elsewhere[name] {
+			// This value belongs to a seat that names its own endpoint (#859)
+			// — a server in the next rack, not Seven AI. Speaking through
+			// educa with it would hand that server's token to a third party.
+			continue
+		}
 		if k := s.secretValue(ctx, orgID, name); k != "" {
 			e.base, e.key, e.source = educaBaseURL(), k, "educa"
 			return e, nil
 		}
 	}
 	return e, nil
+}
+
+// educaTokensOfOtherEndpoints names the educa secrets whose value this
+// function's caller would read (slot 0) and that a seat with an endpoint of
+// its own holds as its credential. Such a token is valid at THAT address; the
+// speech fallback goes to Seven AI's and must not carry it.
+//
+// A seat list that cannot be read withholds every educa secret: unknown is
+// treated as "belongs elsewhere", because the other answer sends a token.
+func (s *Server) educaTokensOfOtherEndpoints(ctx context.Context, orgID uuid.UUID) map[string]bool {
+	out := map[string]bool{}
+	if s.Runtimes == nil {
+		return out
+	}
+	seats, err := s.Runtimes.List(ctx, orgID)
+	if err != nil {
+		for _, name := range educaSecrets {
+			out[name] = true
+		}
+		return out
+	}
+	for _, seat := range seats {
+		if seat.BaseURL == "" {
+			continue
+		}
+		for _, c := range seat.Credentials {
+			if c.SecretSlot == 0 {
+				out[c.SecretKey] = true
+			}
+		}
+	}
+	return out
 }
 
 // voiceProviderView is what the settings show: never a key, only whether
@@ -167,7 +206,7 @@ type voiceProviderView struct {
 	KeySet          bool   `json:"key_set"`
 	Transcribe      bool   `json:"transcribe"`
 	TranscribeModel string `json:"transcribe_model"`
-	// Effective is the provider in use: the own server, educa AI, or none.
+	// Effective is the provider in use: the own server, Seven AI, or none.
 	Effective struct {
 		Source  string `json:"source"`
 		BaseURL string `json:"base_url"`
@@ -221,7 +260,7 @@ func normalizeVoiceProviderURL(raw string) (string, error) {
 
 // handleSetVoiceProvider stores the settings; key, when given, goes into
 // the organisation's secrets ("" removes it). An empty base URL removes the
-// own server and its key — educa AI applies again where the organisation
+// own server and its key — Seven AI applies again where the organisation
 // has it.
 func (s *Server) handleSetVoiceProvider(w http.ResponseWriter, r *http.Request) {
 	p := principalFrom(r)
@@ -410,7 +449,7 @@ func (s *Server) handleTestVoiceProvider(w http.ResponseWriter, r *http.Request)
 // the Mac app in a call, and the voice page's preview. The voice defaults
 // to the organisation's, then to the provider's own; the model is always
 // the organisation's. Buffered, it answers WAV; with stream it passes the
-// provider's MP3 through as it arrives — educa AI's first bytes come after
+// provider's MP3 through as it arrives — Seven AI's first bytes come after
 // about half a second, so the app starts speaking before the reply is
 // whole. Nothing is stored: the recording gets lengths, no text.
 func (s *Server) handleSynthesize(w http.ResponseWriter, r *http.Request) {
@@ -587,9 +626,19 @@ func (s *Server) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusTooManyRequests, "too many recognitions in a minute")
 		return
 	}
+	text, err := s.transcribe(r.Context(), p.OrgID, e, "turn.wav", audio, lang, r.URL.Query().Get("agent"))
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"text": text})
+}
+
+// transcribe hands one recording to the organisation's voice provider.
+func (s *Server) transcribe(ctx context.Context, orgID uuid.UUID, e voiceProvider, name string, audio []byte, lang, agent string) (string, error) {
 	var form bytes.Buffer
 	mw := multipart.NewWriter(&form)
-	fw, _ := mw.CreateFormFile("file", "turn.wav")
+	fw, _ := mw.CreateFormFile("file", name)
 	_, _ = fw.Write(audio)
 	_ = mw.WriteField("model", e.transcribeModel())
 	_ = mw.WriteField("response_format", "json")
@@ -602,37 +651,33 @@ func (s *Server) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	_ = mw.Close()
-	ctx, cancel := context.WithTimeout(r.Context(), transcribeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, transcribeTimeout)
 	defer cancel()
 	req, err := e.request(ctx, http.MethodPost, "/v1/audio/transcriptions", &form)
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, "the voice provider's address is not usable")
-		return
+		return "", errors.New("the voice provider's address is not usable")
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	started := time.Now()
 	resp, err := voiceProviderClient.Do(req)
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, "the voice provider did not answer")
-		return
+		return "", errors.New("the voice provider did not answer")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-		writeErr(w, http.StatusBadGateway, fmt.Sprintf("the voice provider answered HTTP %d", resp.StatusCode))
-		return
+		return "", fmt.Errorf("the voice provider answered HTTP %d", resp.StatusCode)
 	}
 	var out struct {
 		Text string `json:"text"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
-		writeErr(w, http.StatusBadGateway, "the voice provider's answer is not readable")
-		return
+		return "", errors.New("the voice provider's answer is not readable")
 	}
 	text := strings.TrimSpace(out.Text)
-	s.recordSpeech(r.Context(), p.OrgID, r.URL.Query().Get("agent"), "speech_transcribed",
+	s.recordSpeech(ctx, orgID, agent, "speech_transcribed",
 		map[string]any{"bytes": len(audio), "chars": utf8.RuneCountInString(text), "ms": time.Since(started).Milliseconds(), "model": e.transcribeModel()})
-	writeJSON(w, http.StatusOK, map[string]string{"text": text})
+	return text, nil
 }
 
 // recordSpeech notes one request to the voice provider: in the recording of

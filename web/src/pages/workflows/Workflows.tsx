@@ -11,7 +11,9 @@ import { useNavigate } from "react-router";
 import "./workflows.css";
 import { createWorkflow, listWorkflows, myWorkflowApprovals, type Principal, type Workflow } from "../../api";
 import { fmtDelta } from "../../format";
+import { useConfigClosed } from "../../components/ConfigSource";
 import { canManage } from "../agent/roles";
+import PlaceViews from "../../components/PlaceViews";
 import { BlockIcon } from "./canvas";
 import { example, toSource, type Mode } from "./model";
 
@@ -31,7 +33,7 @@ export default function Workflows({ me }: { me: Principal }) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const manage = canManage(me.Role);
+  const manage = canManage(me.Role) && !useConfigClosed();
   const list = useQuery({ queryKey: ["workflows"], queryFn: listWorkflows, refetchInterval: 15_000 });
   const mine = useQuery({ queryKey: ["workflows-mine"], queryFn: myWorkflowApprovals, refetchInterval: 15_000 });
   const [query, setQuery] = useState("");
@@ -78,7 +80,7 @@ export default function Workflows({ me }: { me: Principal }) {
   return (
     <div className="wf-overview">
       <div className="flex items-baseline gap-3 mb-2">
-        <h1 className="text-[22px]">{t("workflows.title")}</h1>
+        <PlaceViews place="tasks" view="flows" />
         <span className="wf-pill mute">{t("workflows.orgWide")}</span>
         {manage && (
           <button className="btn primary sm ml-auto" onClick={() => setCreating("")}>

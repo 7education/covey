@@ -3,8 +3,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Navigate, useLocation } from "react-router";
 import { api, setUnauthorizedHandler, type Principal } from "./api";
 import { initialLang } from "./i18n";
+import { keptInvitation } from "./invitations";
 import { APP_LINK_PATHS, LANGS, MAIL_LINK_PATHS, PUBLIC_ROUTES, pathOf } from "./public/routes";
 import SignedOut from "./public/SignedOut";
+import { asksForLevel, syncLevel, useLevelChosen } from "./level";
 
 /* The signed-in UI comes from its own bundle — it is the larger part of the
    application and none of the business of someone who reads the public
@@ -13,7 +15,10 @@ import SignedOut from "./public/SignedOut";
 const AppShell = lazy(() => import("./AppShell"));
 const Team = lazy(() => import("./team/Team"));
 const NoOrganization = lazy(() => import("./pages/NoOrganization"));
+const ConnectApp = lazy(() => import("./pages/ConnectApp"));
+const Invite = lazy(() => import("./public/Invite"));
 const PairLink = lazy(() => import("./pages/PairLink"));
+const FirstRun = lazy(() => import("./onboarding/FirstRun"));
 
 /* Zwei Schalen, und welche gilt, entscheidet die Adresse.
  *
@@ -118,7 +123,7 @@ function Abgemeldet({
     const lang = initialLang("/");
     const anmeldung = pathOf("anmelden", lang);
     /* ?weiter= carries two things: where to go back to after the login, and
-       the sentence `Ihre Sitzung ist abgelaufen` (LoginCard reads the
+       the sentence `Deine Sitzung ist abgelaufen` (LoginCard reads the
        parameter). From the bare root the first does not exist — "/" is where
        the UI starts anyway. Whoever just had their session expire underneath
        still gets the sentence: that is what ausDerOberflaeche is for.
@@ -155,6 +160,7 @@ export default function App() {
      errors — the ["me"] query did not rerun and knew
      nothing of it. */
   const [abgelaufen, setAbgelaufen] = useState(false);
+  useLevelChosen(); // a choice made here renders the app behind the question
   const me = useQuery({
     queryKey: ["me"],
     queryFn: () => api<Principal>("/auth/me"),
@@ -164,6 +170,13 @@ export default function App() {
        the first click. */
     refetchOnWindowFocus: true,
   });
+
+  /* The level is the account's (#931): what was chosen elsewhere applies here,
+     on the first answer and whenever the tab comes back. */
+  const { data: ich, dataUpdatedAt } = me;
+  useEffect(() => {
+    if (ich) syncLevel(ich);
+  }, [ich, dataUpdatedAt]);
 
   useEffect(() => {
     setUnauthorizedHandler(() => setAbgelaufen(true));
@@ -197,6 +210,21 @@ export default function App() {
      to show from here. */
   if (me.isLoading) return null;
   if (me.isError) return <Abgemeldet onLogin={anmelden} />;
+  /* An invitation is answered before anything else, with a seat or without
+     one; the one opened before signing in is waiting in this tab (#1026). */
+  if (location.pathname === "/invite") {
+    return (
+      <Suspense fallback={null}>
+        <div className="pub-shell">
+          <main className="pub-main">
+            <Invite me={me.data!} onJoined={() => me.refetch()} />
+          </main>
+        </div>
+      </Suspense>
+    );
+  }
+  const invitation = keptInvitation();
+  if (invitation) return <Navigate to={`/invite?token=${encodeURIComponent(invitation)}`} replace />;
   /* Signed in but without a seat: since the login hangs on the account
      (FR-002), an account can exist before an organisation knows it. The shell
      would run into nothing but 409s there, so it does not get that far. */
@@ -210,6 +238,24 @@ export default function App() {
   /* Signed in again: back to the place where the session broke off. */
   const weiter = weiterZiel(location.search);
   if (weiter) return <Navigate to={weiter} replace />;
+  /* The app sent the person here to be connected (#897): that, and no shell. */
+  if (location.pathname === "/profile/app") {
+    return (
+      <Suspense fallback={null}>
+        <ConnectApp me={me.data!} />
+      </Suspense>
+    );
+  }
+  /* The first sign-in asks once how much somebody wants to see (#864). Not on
+     the onboarding, which asks it itself, and not on an address out of a mail:
+     a link carrying a token is answered before anything else is asked. */
+  if (asksForLevel(me.data!) && location.pathname !== "/setup" && !MAIL_LINK_PATHS.includes(location.pathname)) {
+    return (
+      <Suspense fallback={null}>
+        <FirstRun me={me.data!} />
+      </Suspense>
+    );
+  }
   return (
     <Suspense fallback={null}>
       {/* Only for an organisation that has turned it on (#328). Otherwise the

@@ -1,7 +1,7 @@
 ---
 slug: teams-user
 title: Microsoft Teams as a person
-description: A person lets an agent work in their own Teams through delegated access — it reads their chats and channels and writes in their name, marked as sent by the agent. Proof of concept.
+description: "An agent works in a person's own Teams through delegated access: it reads their chats and channels and writes in their name, marked as sent by the agent."
 ---
 
 A runbook for the connector `teamsuser`. With the [organisation bot](teams-app.md),
@@ -21,7 +21,7 @@ section 4 of that page. Nothing is configured on the server.
 
 ## 2. Per person: connect
 
-1. **Target systems → Microsoft Teams as a person:** choose the agent,
+1. **Connections → Microsoft Teams as a person:** choose the agent,
    **Connect my Teams**, sign in with your own Microsoft account — in the
    same browser.
 2. Switch on *Microsoft Teams as a person* and grant it in the agent's

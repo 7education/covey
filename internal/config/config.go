@@ -273,6 +273,9 @@ type Config struct {
 	// Only "network" stops a sandbox from sending data elsewhere: in "proxy" the
 	// sandbox is told to use the proxy, and nothing prevents a direct connection.
 	EgressIsolation string
+	// EgressProxyImage is what the proxy container of "network" runs. Empty is
+	// covey-egress:latest; covey's own image does as well (#1011).
+	EgressProxyImage string
 	// EgressProxyAddr is the bind address of the standalone egress proxy
 	// (subcommand `covey egress-proxy`, a container in network mode).
 	EgressProxyAddr string
@@ -284,6 +287,9 @@ type Config struct {
 	// host that runs sandboxes (spec/16, "Trust boundary").
 	ControlURL  string
 	RunnerToken string
+	// CardProvider issues the cards agents pay with (COVEY_CARD_PROVIDER,
+	// #983). Empty: nothing is bought. "trial": test cards that pay nowhere.
+	CardProvider string
 	// RequestLog enables the request log (on by default): the HTTP requests at
 	// the platform's edges — incoming webhooks and outgoing target-system
 	// calls — end up in the request_log table and can be inspected under
@@ -383,6 +389,7 @@ func FromEnv() (Config, error) {
 		MasterKeyHex:       os.Getenv("COVEY_MASTER_KEY"),
 		IdentityProvider:   getenv("COVEY_IDENTITY_PROVIDER", "builtin"),
 		SecretStore:        getenv("COVEY_SECRET_STORE", "builtin"),
+		CardProvider:       os.Getenv("COVEY_CARD_PROVIDER"),
 		SandboxProvider:    getenv("COVEY_SANDBOX_PROVIDER", "docker"),
 		DataDir:            getenv("COVEY_DATA_DIR", "./data"),
 		SandboxMemory:      strings.TrimSpace(os.Getenv("COVEY_SANDBOX_MEMORY")),
@@ -430,6 +437,7 @@ func FromEnv() (Config, error) {
 		EgressAllow:          splitList(os.Getenv("COVEY_EGRESS_ALLOW")),
 		BuiltinRunner:        getenv("COVEY_BUILTIN_RUNNER", "auto"),
 		EgressIsolation:      getenv("COVEY_EGRESS_ISOLATION", "proxy"),
+		EgressProxyImage:     getenv("COVEY_EGRESS_PROXY_IMAGE", ""),
 		EgressProxyAddr:      getenv("COVEY_EGRESS_PROXY_ADDR", ":8888"),
 		ControlURL:           getenv("COVEY_CONTROL_URL", ""),
 		RunnerToken:          getenv("COVEY_RUNNER_TOKEN", ""),

@@ -58,6 +58,7 @@ class MainActivity : FlutterActivity() {
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "timeZone" -> result.success(java.util.TimeZone.getDefault().id)
             "register" -> {
                 // Asks once; afterwards the answer stands and only the
                 // system's settings change it.
@@ -87,6 +88,11 @@ class MainActivity : FlutterActivity() {
                 } else if (name == "default") {
                     RingtoneManager.getRingtone(this, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))?.play()
                 }
+                result.success(null)
+            }
+            "settle" -> {
+                val read = call.argument<List<String>>("read").orEmpty().toSet()
+                Notices.settle(this, read, call.argument<Number>("before")?.toLong() ?: 0L)
                 result.success(null)
             }
             // Android has no number on the icon to set; the notification

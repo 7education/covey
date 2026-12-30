@@ -51,7 +51,17 @@ waits for a host with `gpu`.
 
 ## Updating a host
 
-The runner's page has **Update to the newest version**. The host then fetches
+A registered host **updates itself** as soon as it carries nothing: it moves to
+the server's version, and never while an agent is working there. This is on by
+default and can be switched off per host, on its page under *Maintenance*. It
+goes only from one published release to a newer one; a runner you built yourself
+stays as it is. If an attempt fails, the page says why, and the next one follows
+after an hour, then at growing intervals. With `COVEY_RUNNER_DOWNLOAD_BASE` set
+it needs a server that runs a released version. The runner inside the desktop
+app and the one on Kubernetes are left out: they are updated together with the
+app or the image.
+
+If you do not want to wait, the page has **Update to the newest version**. The host then fetches
 its own binary from the same release `install.sh` installs from, checks the
 checksum before it replaces anything, and starts again — same command line,
 same configuration file, no reinstall. A systemd unit is not needed for it: the
@@ -320,7 +330,7 @@ and the agent reaches each one under its name — `db:5432`, exactly as the
 project's own `docker-compose.yml` writes it.
 
 **Which images may run is your decision, once.** The organisation keeps an
-allowlist under *Infrastructure → Workplaces → Services beside the sandbox*, and
+allowlist under *Workplaces → Workplaces → Services beside the sandbox*, and
 it governs every path — what a manager types as much as what an agent derives
 from a project's compose file. Patterns are an exact reference (`postgres:16`)
 or a star bound to a separator (`postgres:*`, `ghcr.io/acme/*`); `*` alone

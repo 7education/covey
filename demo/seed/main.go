@@ -940,10 +940,6 @@ type line struct {
 
 func seedTeam(ctx context.Context, pool *pgxpool.Pool, tasks *backlog.Store, orgID, adminID uuid.UUID, agentIDs map[string]uuid.UUID) error {
 	conv := chat.New(pool)
-	if err := conv.SetTeamSurface(ctx, orgID, true); err != nil {
-		return err
-	}
-
 	// One approval that waits: the refund Ada may not grant herself. Its
 	// task is already blocked with the question; with a pending approval the
 	// inbox shows it as the approval, not a second time as a question.
@@ -1045,7 +1041,8 @@ func seedConversation(ctx context.Context, pool *pgxpool.Pool, tasks *backlog.St
 		return err
 	}
 	if read {
-		return conv.MarkRead(ctx, id, adminID, last)
+		_, err := conv.MarkRead(ctx, id, adminID, last)
+		return err
 	}
 	return nil
 }

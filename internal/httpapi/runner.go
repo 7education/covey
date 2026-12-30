@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -89,7 +90,13 @@ func (s *Server) handleRunnerAllowlist(w http.ResponseWriter, r *http.Request, r
 		writeErr(w, http.StatusInternalServerError, "allowlist not readable")
 		return
 	}
-	writeJSON(w, http.StatusOK, egress.AllowlistResponse{Patterns: patterns, TokenHash: hash})
+	if rn.Kind != runnerstore.KindBuiltin {
+		// A person's own computer: the network around it is theirs.
+		patterns = slices.DeleteFunc(patterns, func(p string) bool { return p == egress.PublicOnly })
+	}
+	writeJSON(w, http.StatusOK, egress.AllowlistResponse{
+		Patterns:  egress.ForProxy(patterns, r.URL.Query().Get("knows") == "public-only"),
+		TokenHash: hash})
 }
 
 // handleRunnerDecisions takes the decision log of a runner's proxy. The
@@ -333,12 +340,14 @@ func (s *Server) handleUpdateRunner(w http.ResponseWriter, r *http.Request) {
 		Name        *string   `json:"name"`
 		Description *string   `json:"description"`
 		Paused      *bool     `json:"paused"`
+		AutoUpdate  *bool     `json:"auto_update"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "body not readable")
 		return
 	}
-	patch := runnerstore.Patch{Name: trimmed(in.Name), Description: trimmed(in.Description), Paused: in.Paused}
+	patch := runnerstore.Patch{Name: trimmed(in.Name), Description: trimmed(in.Description), Paused: in.Paused,
+		AutoUpdate: in.AutoUpdate}
 	if in.Tags != nil {
 		tags := clean(*in.Tags)
 		patch.ExtraTags = &tags
@@ -498,6 +507,12 @@ func (s *Server) handleListRunners(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	owners, err := s.Runners.Owners(r.Context(), p.OrgID)
+	if err != nil {
+		mapErr(w, err)
+		return
+	}
+
 	// The row says what a runner IS, the pool what it is DOING. Only both
 	// together answer the question somebody comes to this page with: is
 	// anything running, and can it carry more.
@@ -507,7 +522,7 @@ func (s *Server) handleListRunners(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]RunnerView, 0, len(list))
 	for _, rn := range list {
-		view := RunnerView{Runner: rn}
+		view := RunnerView{Runner: rn, OwnerName: owners[rn.ID]}
 		if l, ok := live[rn.ID]; ok {
 			view.Live = &l
 			// The free disk comes out of what the connection last heard, with
@@ -527,8 +542,10 @@ func (s *Server) handleListRunners(w http.ResponseWriter, r *http.Request) {
 // it is connected — what it is carrying.
 type RunnerView struct {
 	runnerstore.Runner
-	Live     *runner.Live         `json:"live,omitempty"`
-	Capacity *runner.CapacityView `json:"capacity,omitempty"`
+	// OwnerName is whose computer it is; empty for the organisation's hosts.
+	OwnerName string               `json:"owner_name,omitempty"`
+	Live      *runner.Live         `json:"live,omitempty"`
+	Capacity  *runner.CapacityView `json:"capacity,omitempty"`
 }
 
 // handleCreateRegistrationToken issues the organisation's registration token.

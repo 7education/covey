@@ -43,6 +43,11 @@ type Client struct {
 	// which the timeline recognizes its lines (see subagent.go).
 	subRuns atomic.Uint64
 
+	// browser keeps the agent's browser actions back while a person has the
+	// browser (livebrowser.go).
+	browser browserHold
+	kept    keptSessions
+
 	mu           sync.Mutex
 	cfg          InjectConfig
 	creds        map[string]InjectCredentials // system → brokered credential (RAM cache, bounded by its own TTLSecs)
@@ -144,6 +149,10 @@ func (c *Client) Run(ctx context.Context) error {
 		return err
 	}
 
+	if b, ok := sessionBrowser(); ok {
+		b.SessionsFrom(c.loadSessions)
+	}
+
 	// Heartbeat: sign of life every 20s.
 	hbCtx, hbCancel := context.WithCancel(ctx)
 	defer hbCancel()
@@ -156,6 +165,18 @@ func (c *Client) Run(ctx context.Context) error {
 				return
 			case <-t.C:
 				_ = c.send(TypeHeartbeat, map[string]string{"agent_id": c.agentID})
+			}
+		}
+	}()
+
+	inputs := make(chan RequestBrowser, 64)
+	go func() {
+		for {
+			select {
+			case <-hbCtx.Done():
+				return
+			case req := <-inputs:
+				c.liveBrowser(hbCtx, req)
 			}
 		}
 	}()
@@ -218,6 +239,21 @@ func (c *Client) Run(ctx context.Context) error {
 				return err
 			}
 			go c.reportUsage(ctx, req)
+		case TypeRequestBrowser:
+			req, err := DecodePayload[RequestBrowser](msg)
+			if err != nil {
+				continue
+			}
+			// Input keeps its order: letters arrive as they were typed. A
+			// picture may take its time and must not hold the loop up.
+			if req.Op == BrowserOpFrame {
+				go c.liveBrowser(ctx, req)
+				continue
+			}
+			select {
+			case inputs <- req:
+			default: // a page that takes no input any more: drop, do not queue up
+			}
 		case TypeSleep:
 			return nil
 		}
@@ -245,8 +281,13 @@ var routedInjectTypes = map[string]bool{
 	TypeInjectHiring:         true,
 	TypeInjectMessage:        true,
 	TypeInjectTool:           true,
+	TypeInjectRoutine:        true,
 	TypeInjectPlatformAction: true,
 	TypeInjectSecret:         true,
+	TypeInjectLogin:          true,
+	TypeInjectDetails:        true,
+	TypeInjectSessions:       true,
+	TypeInjectCard:           true,
 }
 
 // deliverIfResponse hands an answer to one of our own requests to its waiting
@@ -498,6 +539,18 @@ func (c *Client) message(ctx context.Context, req RequestMessage) (InjectMessage
 	return DecodePayload[InjectMessage](msg)
 }
 
+// routine sets up, lists or ends what the agent repeats (#957).
+func (c *Client) routine(ctx context.Context, req RequestRoutine) (InjectRoutine, error) {
+	req.RequestID = uuid.NewString()
+	reqCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	msg, err := c.request(reqCtx, TypeRequestRoutine, req.RequestID, req)
+	if err != nil {
+		return InjectRoutine{}, err
+	}
+	return DecodePayload[InjectRoutine](msg)
+}
+
 // requestTool reports a missing tool to the control plane. It does not fetch
 // it — it writes it where a human sees it.
 func (c *Client) requestTool(ctx context.Context, req RequestTool) (InjectTool, error) {
@@ -589,6 +642,19 @@ func (c *Client) runtimeKeyEnv() []string {
 	return []string{envVar + "=" + token}
 }
 
+// runtimeEndpoint is what the seat says about the engine's endpoint, as it
+// arrived with the brokered credential: the base URL and the model ids served
+// there. Both empty when the seat names none or nothing has been brokered.
+func (c *Client) runtimeEndpoint() (baseURL string, models []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cred, ok := c.creds["anthropic"]
+	if !ok || !cred.Granted {
+		return "", nil
+	}
+	return strings.TrimRight(strings.TrimSpace(cred.BaseURL), "/"), cred.Models
+}
+
 // runTask drives action proxy + runtime and reports blocked/task_done + cost.
 func (c *Client) runTask(ctx context.Context, task AssignTask) {
 	runCtx, cancel := context.WithCancel(ctx)
@@ -605,7 +671,14 @@ func (c *Client) runTask(ctx context.Context, task AssignTask) {
 	}
 	defer proxy.Close()
 
-	env := append([]string{"COVEY_ACTION_PORT=" + proxy.Port()}, c.runtimeKeyEnv()...)
+	// Only the outer run gets the agent's identity. A warm sandbox can
+	// outlive a rename, so take the slug from this dispatch's config.
+	env := []string{"COVEY_ACTION_PORT=" + proxy.Port(), "COVEY_AGENT_ID=" + c.agentID}
+	if cfg.AgentSlug != "" { // Older control planes omit the slug.
+		env = append(env, "COVEY_AGENT_SLUG="+cfg.AgentSlug)
+	}
+	env = append(env, c.runtimeKeyEnv()...)
+
 	// The same port into the daemon's OWN environment, and not as a
 	// convenience: `dev exec` and `dev start` spawn their shells as children of
 	// this process, and every compiled prompt tells the agent to reach its
@@ -650,7 +723,7 @@ func (c *Client) runTask(ctx context.Context, task AssignTask) {
 		// the agent's configuration: what the image brings along only the image
 		// knows, and where the run starts only the daemon that starts it. See
 		// workplace.go and scratch.go.
-		SystemPrompt:    withScratch(withWorkplace(cfg.SystemPrompt), scratch),
+		SystemPrompt:    withScratch(withShares(withWorkplace(cfg.SystemPrompt), c.homeDir), scratch),
 		Model:           cfg.Model,
 		Effort:          cfg.Effort,
 		MemoryContext:   task.MemoryContext,
@@ -667,6 +740,7 @@ func (c *Client) runTask(ctx context.Context, task AssignTask) {
 		// (actionmcp.go). Empty = the shell route as before.
 		MCPConfig: proxy.mcpConfig(),
 	}
+	spec.BaseURL, spec.Models = c.runtimeEndpoint()
 	// Materialize the wiki working copy into the home (spec/05) so the agent can
 	// read and edit it with ordinary file tools.
 	wikiSnap := c.materializeWiki(runCtx)
@@ -685,6 +759,7 @@ func (c *Client) runTask(ctx context.Context, task AssignTask) {
 	}
 	// Directly edited/newly created pages go back into the control plane.
 	c.syncWikiBack(runCtx, wikiSnap)
+	c.saveSessions(runCtx)
 	if err != nil {
 		res.Status = "failed"
 		res.Error = err.Error()
@@ -697,7 +772,7 @@ func (c *Client) runTask(ctx context.Context, task AssignTask) {
 	}
 	if res.Status == "blocked" {
 		_ = c.send(TypeBlocked, Blocked{TaskID: task.TaskID, CorrelationKey: res.CorrelationKey,
-			Question: res.Question, SessionID: res.SessionID, Reply: res.Reply})
+			Question: res.Question, SessionID: res.SessionID, Reply: res.Reply, Suggestions: res.Suggestions})
 		return
 	}
 	_ = c.send(TypeTaskDone, TaskDone{TaskID: task.TaskID, Status: res.Status,

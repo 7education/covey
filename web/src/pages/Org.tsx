@@ -1,58 +1,16 @@
+import PlaceViews from "../components/PlaceViews";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import {
-  api, patch, buildInfo, OFFICE_FURNISHINGS,
-  type Agent, type AgentSystem, type ChatTone, type OfficeFurnishing as Furnishing, type OrgChart, type Organization,
+  api, patch, buildInfo,
+  type Agent, type AgentSystem, type ChatTone, type OrgChart, type Organization,
 } from "../api";
+import { useConfigClosed } from "../components/ConfigSource";
 import { ChatToneForm } from "../components/ChatToneForm";
 import { OrgChart as OrgChartView } from "../components/orgchart/OrgChart";
-
-/* How densely the office is furnished (#325). One of three words, set for
-   the organisation: the density is a property of the building, and the
-   building belongs to the organisation — remembered in a browser, every
-   person saw a different house and the choice was lost on another device.
-   The office reads it from the same query. */
-export function OfficeFurnishing() {
-  const { t } = useTranslation();
-  const qc = useQueryClient();
-  const own = useQuery({ queryKey: ["own-org"], queryFn: () => api<Organization>("/org") });
-  const save = useMutation({
-    mutationFn: (furnishing: Furnishing) => patch<{ ok: boolean }>("/org/office", { furnishing }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["own-org"] }),
-  });
-  const team = useTeamSurface();
-  // The office is part of the team surface; without it there is nothing to furnish (#328).
-  if (!own.data || !team.data?.enabled) return null;
-  const stufe: Record<Furnishing, string> = {
-    sparse: t("team.ausstattungSparsam"),
-    normal: t("team.ausstattungNormal"),
-    rich: t("team.ausstattungUeppig"),
-  };
-  return (
-    <div className="card mb-4">
-      <div className="flex items-baseline gap-2 mb-1">
-        <h2 className="text-sm" style={{ fontWeight: 600 }}>{t("org.office.label")}</h2>
-      </div>
-      <div className="flex gap-2 mb-2" role="group" aria-label={t("org.office.label")}>
-        {OFFICE_FURNISHINGS.map((f) => (
-          <button
-            key={f}
-            type="button"
-            className={`btn sm${own.data.office_furnishing === f ? " primary" : ""}`}
-            aria-pressed={own.data.office_furnishing === f}
-            disabled={save.isPending}
-            onClick={() => save.mutate(f)}
-          >
-            {stufe[f]}
-          </button>
-        ))}
-      </div>
-      <p className="muted text-xs" style={{ maxWidth: 640 }}>{t("org.office.hint")}</p>
-    </div>
-  );
-}
+import { Refused, settled } from "../components/Refused";
 
 // `head`: the band at the top of the org chart's frame; `card` (default):
 // the boxed card among the other settings on the Administration page.
@@ -61,6 +19,7 @@ export function CompanyDescription({ variant = "card" }: { variant?: "card" | "h
   const qc = useQueryClient();
   const own = useQuery({ queryKey: ["own-org"], queryFn: () => api<Organization>("/org") });
   const [draft, setDraft] = useState<string | null>(null);
+  const closed = useConfigClosed();
 
   const save = useMutation({
     mutationFn: (description: string) => patch<{ ok: boolean }>("/org/description", { description }),
@@ -79,7 +38,7 @@ export function CompanyDescription({ variant = "card" }: { variant?: "card" | "h
       <div className="flex items-baseline gap-2 mb-1">
         <h2 className={variant === "head" ? "orgc-head-name" : "text-sm"} style={{ fontWeight: 600 }}>{own.data.name}</h2>
         <span className="muted text-xs">{t("org.company.label")}</span>
-        {!editing && (
+        {!editing && !closed && (
           <button className="btn sm ml-auto" style={{ border: "none" }} onClick={() => setDraft(text)}>
             {text ? t("org.company.edit") : t("org.company.add")}
           </button>
@@ -190,7 +149,7 @@ function RepoZugang({
     return (
       <p className="warn-text text-xs" style={{ maxWidth: 640 }}>
         {t("org.repo.stateDisabled", { system: eintrag.label || eintrag.name })}{" "}
-        <Link to="/targets">{t("nav.targets")}</Link>
+        <Link to="/targets">{t("place.connections")}</Link>
       </p>
     );
   }
@@ -213,50 +172,6 @@ function RepoZugang({
    value of its own, since the default exists: "empty" used to mean "not at
    all" and now means "the project this program comes from". */
 const REPO_AUS = "-";
-
-const useTeamSurface = () =>
-  useQuery({
-    queryKey: ["org-team-surface"],
-    queryFn: () => api<{ enabled: boolean }>("/org/team-surface"),
-  });
-
-/* The switch for the team surface (#328). Off by default while it is in beta.
- * It decides the start page for everyone in the organisation, so it sits with
- * the organisation's settings and not in a person's preferences; switching it
- * refetches /auth/me, which is where the shell reads it. */
-export function TeamSurfaceSettings() {
-  const { t } = useTranslation();
-  const qc = useQueryClient();
-  const team = useTeamSurface();
-  const setEnabled = useMutation({
-    mutationFn: (enabled: boolean) => patch<{ enabled: boolean }>("/org/team-surface", { enabled }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["org-team-surface"] });
-      qc.invalidateQueries({ queryKey: ["me"] });
-    },
-  });
-
-  if (!team.data) return null;
-
-  return (
-    <div className="card mb-4">
-      <h2 className="text-sm mb-1" style={{ fontWeight: 600 }}>
-        {t("org.teamSurface.title")}{" "}
-        <span className="muted text-xs" style={{ fontWeight: 500 }}>· {t("org.teamSurface.beta")}</span>
-      </h2>
-      <p className="muted text-xs mt-0 mb-2" style={{ maxWidth: 640 }}>{t("org.teamSurface.hint")}</p>
-      <select
-        key={`team:${team.data.enabled}`}
-        defaultValue={team.data.enabled ? "on" : "off"}
-        disabled={setEnabled.isPending}
-        onChange={(e) => setEnabled.mutate(e.target.value === "on")}
-      >
-        <option value="off">{t("org.teamSurface.off")}</option>
-        <option value="on">{t("org.teamSurface.on")}</option>
-      </select>
-    </div>
-  );
-}
 
 type AccessProvisioning = {
   enabled: boolean;
@@ -338,21 +253,20 @@ export function AccessProvisioningSettings() {
 export function PushSettings() {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const team = useTeamSurface();
   const pushQ = useQuery({ queryKey: ["org-push"], queryFn: () => api<{ preview: boolean }>("/org/push") });
   const setPreview = useMutation({
     mutationFn: (preview: boolean) => patch<{ preview: boolean }>("/org/push", { preview }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["org-push"] }),
   });
 
-  if (!pushQ.data || !team.data?.enabled) return null;
+  if (!pushQ.data) return null;
 
   return (
     <div className="card mb-4">
       <h2 className="text-sm mb-1" style={{ fontWeight: 600 }}>{t("org.push.title")}</h2>
       <p className="muted text-xs mt-0 mb-2" style={{ maxWidth: 640 }}>{t("org.push.hint")}</p>
       <select
-        key={`push:${pushQ.data.preview}`}
+        key={`push:${pushQ.data.preview}:${settled(setPreview)}`}
         defaultValue={pushQ.data.preview ? "on" : "off"}
         disabled={setPreview.isPending}
         onChange={(e) => setPreview.mutate(e.target.value === "on")}
@@ -360,6 +274,7 @@ export function PushSettings() {
         <option value="off">{t("org.push.off")}</option>
         <option value="on">{t("org.push.on")}</option>
       </select>
+      <Refused of={setPreview} />
     </div>
   );
 }
@@ -376,7 +291,6 @@ export function PushSettings() {
 export function TriageSettings() {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const team = useTeamSurface();
   const triage = useQuery({
     queryKey: ["org-triage"],
     queryFn: () => api<{ mode: string; available: boolean }>("/org/chat-triage"),
@@ -396,8 +310,7 @@ export function TriageSettings() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["org-chat-config-proposals"] }),
   });
 
-  /* Without the team surface there are no messages to decide about (#328). */
-  if (!triage.data || !team.data?.enabled) return null;
+  if (!triage.data) return null;
   const an = triage.data.mode === "on";
 
   return (
@@ -407,7 +320,7 @@ export function TriageSettings() {
 
       <div className="flex items-center gap-3 flex-wrap">
         <select
-          key={`triage:${triage.data.mode}`}
+          key={`triage:${triage.data.mode}:${settled(setMode)}`}
           defaultValue={triage.data.mode}
           disabled={setMode.isPending || !triage.data.available}
           onChange={(e) => setMode.mutate(e.target.value)}
@@ -417,6 +330,7 @@ export function TriageSettings() {
         </select>
         {triage.data.available && an && <span className="muted text-xs">{t("org.triage.cost")}</span>}
       </div>
+      <Refused of={setMode} />
       {an && vorschlaege.data && (
         <div className="mt-3" style={{ maxWidth: 640 }}>
           <label className="flex items-center gap-2 text-sm">
@@ -429,6 +343,7 @@ export function TriageSettings() {
             {t("org.triage.configProposals")}
           </label>
           <p className="muted text-xs mt-1 mb-0">{t("org.triage.configProposalsHint")}</p>
+          <Refused of={setVorschlaege} />
         </div>
       )}
       {/* What is missing and where it goes (#483) — not a greyed-out switch
@@ -436,7 +351,7 @@ export function TriageSettings() {
       {!triage.data.available && (
         <p className="muted text-xs mt-2 mb-0" style={{ maxWidth: 640 }}>
           {t("org.triage.noCredential")} <Link to="/secrets">{t("nav.secrets")}</Link> ·{" "}
-          <Link to="/infrastructure">{t("nav.infrastructure")}</Link>
+          <Link to="/infrastructure">{t("place.machines")}</Link>
         </p>
       )}
     </div>
@@ -450,7 +365,6 @@ export function TriageSettings() {
 export function ReachSettings({ me }: { me: { Role: string } }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const team = useTeamSurface();
   const reach = useQuery({
     queryKey: ["org-reach"],
     queryFn: () => api<{ reach: string }>("/org/chat-reach"),
@@ -462,7 +376,7 @@ export function ReachSettings({ me }: { me: { Role: string } }) {
       qc.invalidateQueries({ queryKey: ["reachable-agents"] });
     },
   });
-  if (!reach.data || !team.data?.enabled) return null;
+  if (!reach.data) return null;
   const darf = me.Role === "org_admin";
   return (
     <div className="card mb-4">
@@ -470,7 +384,7 @@ export function ReachSettings({ me }: { me: { Role: string } }) {
       <p className="muted text-xs mt-0 mb-2" style={{ maxWidth: 640 }}>{t("org.reach.hint")}</p>
       <div className="flex items-center gap-3 flex-wrap">
         <select
-          key={`reach:${reach.data.reach}`}
+          key={`reach:${reach.data.reach}:${settled(setReach)}`}
           defaultValue={reach.data.reach}
           disabled={!darf || setReach.isPending}
           onChange={(e) => setReach.mutate(e.target.value)}
@@ -481,6 +395,7 @@ export function ReachSettings({ me }: { me: { Role: string } }) {
         </select>
         {!darf && <span className="muted text-xs">{t("org.reach.adminOnly")}</span>}
       </div>
+      <Refused of={setReach} />
     </div>
   );
 }
@@ -491,7 +406,6 @@ export function ReachSettings({ me }: { me: { Role: string } }) {
 export function ChatToneSettings({ me }: { me: { Role: string } }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const team = useTeamSurface();
   const tone = useQuery({
     queryKey: ["org-chat-tone"],
     queryFn: () => api<ChatTone>("/org/chat-tone"),
@@ -501,7 +415,7 @@ export function ChatToneSettings({ me }: { me: { Role: string } }) {
     mutationFn: (v: ChatTone) => patch<ChatTone>("/org/chat-tone", v),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["org-chat-tone"] }),
   });
-  if (!tone.data || !team.data?.enabled) return null;
+  if (!tone.data) return null;
   const darf = me.Role === "org_admin" || me.Role === "agent_owner";
   return (
     <div className="card mb-4">
@@ -552,7 +466,7 @@ export function RecordingSettings() {
       <div className="flex items-center gap-3 flex-wrap mb-2">
         <span className="text-sm">{t("org.recording.level")}</span>
         <select
-          key={`orglvl:${rec.data.level}`}
+          key={`orglvl:${rec.data.level}:${settled(setLevel)}`}
           defaultValue={rec.data.level}
           disabled={setLevel.isPending}
           onChange={(e) => setLevel.mutate(e.target.value)}
@@ -566,7 +480,7 @@ export function RecordingSettings() {
       <div className="flex items-center gap-3 flex-wrap">
         <span className="text-sm">{t("org.recording.retention")}</span>
         <input
-          key={`orgret:${rec.data.retention_days}`}
+          key={`orgret:${rec.data.retention_days}:${settled(setRetention)}`}
           type="number"
           min={0}
           defaultValue={rec.data.retention_days}
@@ -580,6 +494,7 @@ export function RecordingSettings() {
         />
         <span className="muted text-xs">{t("org.recording.retentionHint")}</span>
       </div>
+      <Refused<unknown> of={[setLevel, setRetention]} />
       <p className="muted text-xs">{t("org.recording.keeps")}</p>
     </div>
   );
@@ -740,13 +655,14 @@ export function PlatformRepo() {
   );
 }
 
-export default function Org({ me }: { me?: { Role: string } }) {
+export default function Org({ me }: { me?: { Role: string; TeamSurface?: boolean } }) {
   const { t } = useTranslation();
   const chart = useQuery({
     queryKey: ["orgchart"],
     queryFn: () => api<OrgChart>("/org/chart"),
   });
   const own = useQuery({ queryKey: ["own-org"], queryFn: () => api<Organization>("/org") });
+  const closed = useConfigClosed();
 
   if (chart.isError) return <p className="danger-text">{t("org.loadError")}</p>;
   /* Not isLoading: that is only the FIRST load. Between a failed attempt and
@@ -762,7 +678,7 @@ export default function Org({ me }: { me?: { Role: string } }) {
   return (
     <div>
       <div className="flex items-baseline gap-3 mb-2">
-        <h1 className="text-[22px]">{t("org.title")}</h1>
+        {me?.TeamSurface ? <PlaceViews place="team" view="org" /> : <h1 className="page-title">{t("org.title")}</h1>}
         <span className="muted">{t("org.subtitle")}</span>
       </div>
       <p className="muted text-xs mb-4" style={{ maxWidth: 640 }}>
@@ -773,6 +689,7 @@ export default function Org({ me }: { me?: { Role: string } }) {
         chart={chart.data}
         orgName={own.data?.name ?? ""}
         head={<CompanyDescription variant="head" />}
+        closed={closed}
         canManage={!!me && (me.Role === "org_admin" || me.Role === "agent_owner")}
       />
     </div>

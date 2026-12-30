@@ -1,3 +1,4 @@
+import { learnLooks, type Look } from "./look";
 // Narrow, typed client for the covey API (session-cookie auth).
 
 export type Principal = {
@@ -12,10 +13,19 @@ export type Principal = {
      organisation role — org_admin grants every organisation to itself,
      nobody here does (FR-003, finding F). */
   PlatformRole: string;
+  /* How much of an agent's work the person wants to see (#931, level.ts):
+     the account's choice, empty until somebody made one. */
+  Level?: "" | "simple" | "standard" | "tech";
+  /** What the conversations show on the technical level (#960). */
+  ChatLevel?: "" | "simple" | "standard" | "tech";
   /* Whether the organisation has the team surface on (#328). Off by default
      while it is in beta; /auth/me carries it so the shell is picked on the
      first answer. */
   TeamSurface?: boolean;
+  /* The session is in the account's own workspace (#948), or, as the
+     operator, in somebody else's to read. */
+  Personal?: boolean;
+  Inspecting?: boolean;
   /* The person's profile photo (#377); absent = the monogram. */
   PhotoID?: string;
 };
@@ -36,6 +46,8 @@ export type Agent = {
   id: string;
   slug: string;
   display_name: string;
+  /** What was chosen of its bird; the rest comes from the slug. */
+  look?: Look;
   runtime: string;
   /** runtime_id: the seat where the agent really works. Absent =
    *  none assigned. Kept apart from `runtime` (the ENGINE), and that is exactly
@@ -113,6 +125,9 @@ export type Agent = {
   // agent that had failed to wake 900 times stood as "sleeping"
   // beside seven healthy colleagues (#139).
   wake_trouble?: WakeTrouble;
+  // The person's computer the agent works on (#885); absent for one on the
+  // organisation's own hosts. Only in the list.
+  host?: { id: string; name: string; connected: boolean; mine: boolean };
 };
 
 /** Why an agent does not wake. Live state of the control plane like `phase`
@@ -145,7 +160,7 @@ export type AgentPhase = {
 export const isDraft = (a: Agent) => !a.hired_at;
 
 /** A colleague in the team surface (#414): hired, not an application. The
- *  team list, the office and the search show these; drafts belong to the
+ *  team list, the team page and the search show these; drafts belong to the
  *  administration, where they are hired. */
 export const isColleague = (a: Agent) => !isDraft(a) && a.status !== "applicant";
 
@@ -177,6 +192,11 @@ export type Task = {
   // (origin "continuation:<id>").
   parent_task_id?: string;
   archived_at?: string;
+  /** Put off: not started before (#956). */
+  not_before?: string;
+  /** The person who gave it, and their name (#962). */
+  requested_by?: string;
+  requester?: string;
   created_at: string;
   updated_at: string;
   // What the run of this task cost, in USD, and how many cost
@@ -234,6 +254,8 @@ export type ChatEntry = {
   kind: "message" | "answer" | "note" | "question" | "result" | "error" | "config_proposal";
   /** Die eigene Kennung: die Aufgabe, wenn es eine gibt, sonst die Nachricht. */
   id: string;
+  /** The message itself, which a report names (#1033). */
+  message_id?: string;
   /** Fehlt, wenn der Agent die Nachricht einfach beantwortet hat (#302). */
   task_id?: string;
   task_title: string;
@@ -255,7 +277,67 @@ export type ChatEntry = {
   proposal?: ProposalCard;
   /** The files the message carries (#586). */
   attachments?: ChatAttachment[];
+  /** The short answers the agent offers beside its question (#903). */
+  suggestions?: string[];
+  /** The question asks for a person at the agent's browser (#959). */
+  browser?: boolean;
+  /** The question asks for a login for this site (#961). */
+  login?: string;
+  /** The question asks for details of this person: "site/field,field" (#962). */
+  details?: string;
+  details_for?: string;
+  /** The question asks for an account of this person at this provider (#985). */
+  connect?: string;
+  connect_for?: string;
+  /** The agent wrote this because it noticed these (#986). */
+  notices?: NoticeRef[];
 };
+/** Something an agent noticed by itself (#986). */
+export type NoticeRef = { id: string; about: string };
+export type NoticeSettings = {
+  on: boolean;
+  look_at: string[];
+  begins: string[];
+  quiet_from: number;
+  quiet_until: number;
+  per_day: number;
+};
+export type AgentNotices = NoticeSettings & {
+  /** An account of the reader is shared with the agent. */
+  mail: boolean;
+  calendar: boolean;
+  error?: string;
+  muted: { id: string; about: string; created_at: string }[];
+  lately: { id: string; about: string; state: "said" | "begun"; task_id?: string; created_at: string }[];
+};
+/** A login an agent signs in with; the password is never given back. */
+/** A person's own details, and where agents may use them without asking (#962). */
+export type MyDetails = {
+  fields: string[];
+  details: Record<string, string>;
+  consents: { id: string; agent_id: string; agent: string; site: string; fields: string[] }[];
+};
+
+/** A person's own account at Google or Microsoft, and who works in it (#985). */
+export type Connection = {
+  provider: string;
+  email: string;
+  capabilities: string[];
+  connected_at: string;
+  used_at?: string;
+  /** The provider no longer takes the sign-in. */
+  ended: boolean;
+  agents: { id: string; name: string; org: string; org_id: string }[];
+};
+export type MyConnections = { offered: string[]; capabilities: string[]; connections: Connection[]; callback?: string };
+
+/** A messenger one can write to the agents from (#987). */
+export type MyMessenger = { channel: string; available: boolean; link?: { name: string; everything: boolean; linked_at: string } };
+
+/** Where an agent is signed in (#980); by is the person who did it for it. */
+export type AgentSession = { site: string; since: string; by?: string };
+
+export type AgentLogin = { site: string; username: string; code: boolean; own?: boolean; updated_at: string };
 
 /** A file a chat message carries (#586): handed over by an agent, or
  *  attached by a person — then `home_path` says where it lies in the
@@ -369,7 +451,32 @@ export type ConversationMessage = {
   proposal?: ProposalCard;
   /** The files the message carries (#586). */
   attachments?: ChatAttachment[];
+  /** A person the reader has blocked wrote it (#1033); its text is left out. */
+  blocked?: boolean;
 };
+
+/* Reporting a message and blocking a person (#1033). */
+export const REPORT_REASONS = ["offensive", "sexual", "dangerous", "false", "other"] as const;
+export type ReportReason = (typeof REPORT_REASONS)[number];
+export type ContentReport = {
+  id: string;
+  message_id: string;
+  author_kind: "human" | "agent" | "system";
+  author_name: string;
+  text: string;
+  reporter_name: string;
+  reason: ReportReason;
+  note: string;
+  status: "pending" | "resolved";
+  created_at: string;
+  resolved_at?: string;
+  resolved_by?: string;
+};
+export const reportMessage = (conversation: string, message: string, reason: ReportReason, note: string, block: boolean) =>
+  post<{ id: string }>(`/conversations/${conversation}/messages/${message}/report`, { reason, note, block });
+export const myBlocks = () => api<{ blocked: string[] }>("/blocks").then((r) => r.blocked);
+export const blockPerson = (id: string) => put<void>(`/blocks/${id}`, {});
+export const unblockPerson = (id: string) => del<void>(`/blocks/${id}`);
 
 export type ConversationSummary = Conversation & {
   unread: number;
@@ -467,6 +574,21 @@ export type ConfigVersion = {
   created_at: string;
 };
 
+/** What an agent repeats on its own account (#957). */
+export type Routine = {
+  id: string;
+  title: string;
+  body: string;
+  /** The rhythm in parts; every_seconds for a plain distance. */
+  every_seconds?: number;
+  parts: { days?: number; weekdays?: number[]; month_day?: number; clock?: string };
+  next_at: string;
+  last_fired_at?: string;
+  pending: boolean;
+  /** From a conversation the reader is not in: that it repeats, not what. */
+  redacted?: boolean;
+};
+
 // Monitoring view of a HEARTBEAT.md entry: schedule, last and next
 // run (server-time semantics, ISO timestamps), pending = task of the
 // last run not terminal yet (then nothing fires anew).
@@ -506,6 +628,52 @@ export type RecordingEvent = {
 // recordingBlobURL points at a recording artifact (e.g. a screenshot). Same-
 // origin, which is why an <img> carries the session cookie along.
 export const recordingBlobURL = (id: string) => `/api/v1/recordings/blobs/${id}`;
+
+/** One side of a mail server (#984). */
+export type MailEndpoint = { host: string; port: number; security: "tls" | "starttls" };
+
+/** Where an address is served, as far as its domain says. */
+export type MailFound = { imap?: MailEndpoint; smtp?: MailEndpoint; user?: string; microsoft?: boolean };
+
+/** The mail address of an agent. domain: where covey can create one itself. */
+export type AgentMailbox = {
+  domain: string;
+  may_change: boolean;
+  mailbox: { address: string; system: string; automatic: boolean; wake: "known" | "all" | "off"; seen_at?: string; error?: string } | null;
+};
+
+/** The server addresses are created on. key and app are only ever sent. */
+export type MailServer = {
+  kind: "mailcow" | "microsoft";
+  domain: string;
+  key?: string;
+  api?: string;
+  host?: string;
+  app?: string;
+  licence?: string;
+  country?: string;
+};
+
+/** What an agent may spend and what it spent (#983). Amounts in cents. */
+export type AgentWallet = {
+  /** Who issues the cards; empty: nothing can be bought on this server. */
+  provider: string;
+  trial?: boolean;
+  may_change: boolean;
+  wallet: { currency: string; per_purchase: number; per_month: number; ask: boolean; merchants: string[] } | null;
+  used: number;
+  purchases: {
+    id: string;
+    site: string;
+    amount: number;
+    currency: string;
+    purpose: string;
+    status: string;
+    last4?: string;
+    decided_by?: string;
+    at: string;
+  }[];
+};
 
 export type Approval = {
   id: string;
@@ -952,8 +1120,6 @@ export const setHumanDepartment = (humanId: string, departmentId: string | null)
 export const setHumanManager = (humanId: string, managerId: string | null) =>
   patch<{ ok: boolean }>(`/org/humans/${humanId}/manager`, { manager_id: managerId ?? "" });
 
-export type OfficeFurnishing = "sparse" | "normal" | "rich";
-export const OFFICE_FURNISHINGS: OfficeFurnishing[] = ["sparse", "normal", "rich"];
 
 export type Organization = {
   id: string;
@@ -968,8 +1134,6 @@ export type Organization = {
   platform_repo_can_file?: boolean;
   platform_repo_system: string;
   platform_repo_project: string;
-  /** How densely the office is furnished — the organisation's choice (#325). */
-  office_furnishing: OfficeFurnishing;
   fleet_killed: boolean;
   human_count: number;
   agent_count: number;
@@ -990,6 +1154,46 @@ export type Membership = {
   org_id: string;
   org_name: string;
   role: string;
+  /** The account's own workspace (#948). */
+  personal?: boolean;
+  /** Somebody else's workspace, open to an operator for an hour. */
+  inspecting?: boolean;
+};
+
+/** A look an operator took into a personal workspace. */
+export type Inspection = { id: string; inspector: string; reason: string; created_at: string; expires_at: string };
+
+/** GET /me/workspace: what this workspace may use this month. */
+export type Workspace = {
+  owner: string;
+  enabled: boolean;
+  connected: boolean;
+  open: boolean;
+  /** What all workspaces on the standard limit share is used up this month (#1002). */
+  full?: boolean;
+  limit_usd: number;
+  spent_usd: number;
+  renews_at: string;
+  max_agents: number;
+  /** Whether one can ask for more here (#1000), and since when a request is open. */
+  upgrade?: boolean;
+  upgrade_at?: string;
+  inspections: Inspection[];
+};
+
+/** A workspace as the operator sees it: use and size, nothing of its content. */
+export type ListedWorkspace = {
+  org_id: string;
+  account_id: string;
+  email: string;
+  display_name: string;
+  agents: number;
+  spent_usd: number;
+  limit_usd: number | null;
+  max_agents?: number | null;
+  upgrade_at?: string;
+  upgrade_note?: string;
+  open_until?: string;
 };
 
 /** A login of this installation. The level `platform_role` belongs to the
@@ -1099,6 +1303,10 @@ export type RuntimeInfo = {
    *  stays free text. If it is there, it is at the same time the statement
    *  that the engine has no default. */
   capabilities: { resume: boolean; skills_dir?: string; effort_levels?: string[]; models?: string[] };
+  /** endpoint.default: set by an engine whose model endpoint is an instance
+   *  somebody runs (a gateway). Only then can a seat name its own address,
+   *  models and effort levels. */
+  endpoint?: { default?: string };
   setup: SetupStep[];
 };
 
@@ -1119,6 +1327,15 @@ export type RuntimeInstance = {
   engine: string;
   display_name: string;
   model: string;
+  /** Environment variables every sandbox started for an agent on this seat
+   *  carries. Configuration, shown in the clear — never credentials. */
+  env: Record<string, string>;
+  /** The seat's word on the endpoint behind a gateway engine: its address,
+   *  and the model ids (first = default) and effort levels served there.
+   *  Empty = the engine's own. */
+  base_url: string;
+  models: string[];
+  effort_levels: string[];
   creds: RuntimeCredential[];
   bindings: RuntimeBinding[];
   /** Whether the engine can continue a session. Without that it carries no
@@ -1181,6 +1398,9 @@ export type TargetPlugin = {
   // exactly these, instead of letting someone type a word that is then quietly
   // ignored. Empty for manifest/MCP plugins.
   scopes?: string[];
+  // It works in the account of the person who gave the task (#985): nothing to
+  // set up here, and nothing to grant an agent.
+  personal?: boolean;
   // Where the plugin came from when it was installed from a catalogue
   // (spec/22). Empty = uploaded by hand or shipped.
   source?: string;
@@ -1239,6 +1459,8 @@ export type AgentSystem = {
   category?: string;
   enabled: boolean;
   access: boolean;
+  /** The agent's brief sounds as if it needed this one. */
+  suggested?: boolean;
   scopes?: string[];
   /** Tool allowlist of the agent (MCP only); empty = all. */
   tools?: string[];
@@ -1354,6 +1576,16 @@ export type MemoryEntry = {
   created_at: string;
   updated_at: string;
 };
+
+/** A page of any agent (#926). */
+export type LibraryPage = MemoryEntry & { agent_id: string };
+
+/** Every agent's tasks: the open ones, or the finished. */
+export const allTasks = async (finished: boolean) =>
+  (await api<Task[] | null>(finished ? "/tasks?state=finished" : "/tasks")) ?? [];
+/** Every agent's pages, newest first; with words, those that hold them. */
+export const allPages = async (q: string) =>
+  (await api<LibraryPage[] | null>(q ? `/wiki/pages?q=${encodeURIComponent(q)}` : "/wiki/pages")) ?? [];
 
 // A quality finding about the wiki of an agent (spec/05).
 export type WikiFinding = {
@@ -1650,6 +1882,19 @@ export class ApiError extends Error {
   }
 }
 
+/** Where the configuration comes from (#915): the interface or a repository. */
+export interface ConfigSource {
+  managed: boolean;
+  repository?: string;
+  since?: string;
+  /** The caller is the key that applies the repository. */
+  mine: boolean;
+  /** That key was deleted; nothing can be applied until the way is opened. */
+  key_gone: boolean;
+  /** covey applies the repository itself (#982). */
+  connection?: boolean;
+}
+
 /** A 404 from the API. On a detail page it means: not in the organisation this
  *  session works in — which a retry does not change (#263). */
 export const isNotFound = (err: unknown) => err instanceof ApiError && err.status === 404;
@@ -1666,13 +1911,16 @@ export function setUnauthorizedHandler(fn: (() => void) | null) {
   abgelaufenMelden = fn;
 }
 
+/** The person's zone, for what they ask for at a time (#956). */
+const zone = { "X-Covey-Zone": `tz:${Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"}` };
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   // With FormData the browser sets the Content-Type itself — including the
   // multipart boundary, which we do not even know. Overwriting it made
   // the upload unreadable.
   const isForm = init?.body instanceof FormData;
   const res = await fetch(`/api/v1${path}`, {
-    headers: isForm ? undefined : { "Content-Type": "application/json" },
+    headers: isForm ? zone : { "Content-Type": "application/json", ...zone },
     ...init,
   });
   if (!res.ok) {
@@ -1692,7 +1940,9 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   }
   // 204/empty body (e.g. DELETE endpoints): res.json() would throw.
   if (res.status === 204) return undefined as T;
-  return res.json();
+  const body = await res.json();
+  learnLooks(body);
+  return body;
 }
 
 export const post = <T>(path: string, body?: unknown) =>
@@ -1899,8 +2149,8 @@ export type VoiceSpeech = {
 };
 /** The organisation's voice provider (#497, #498): an OpenAI-compatible
  *  speech server; the key is never answered, only whether the own one is
- *  stored. Without an own server an organisation holding an educa AI token
- *  speaks through educa AI. */
+ *  stored. Without an own server an organisation holding a Seven AI token
+ *  speaks through Seven AI. */
 export type VoiceProvider = {
   base_url: string;
   model: string;
