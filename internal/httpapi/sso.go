@@ -181,15 +181,23 @@ func (s *Server) handleSSOCallback(w http.ResponseWriter, r *http.Request) {
 		}
 		// The prefix is part of the hashed token. Pre-existing password
 		// sessions cannot become public SSO sessions when switching modes.
-		token = "oidc." + token
+		if res.SystemAdmin {
+			token = adminSessionToken(token, s.SSO.LoginPolicy, res.Email)
+		} else {
+			token = "oidc." + token
+		}
+	}
+	ttl := s.SessionTTL
+	if res.SystemAdmin {
+		ttl = min(ttl, time.Hour)
 	}
 	if err := s.sessions().Create(r.Context(), hashToken(token), res.AccountID, res.SeatID,
-		time.Now().Add(s.SessionTTL)); err != nil {
+		time.Now().Add(ttl)); err != nil {
 		s.ssoFail(w, r, "failed", err)
 		return
 	}
-	s.Log.Info("single sign-on", "org", res.OrgID, "account", res.AccountID, "linked", res.Linked, "created", res.Created)
-	s.setSessionCookie(w, token, int(s.SessionTTL.Seconds()))
+	s.Log.Info("single sign-on", "org", res.OrgID, "account", res.AccountID, "linked", res.Linked, "created", res.Created, "session_system_admin", res.SystemAdmin)
+	s.setSessionCookie(w, token, int(ttl.Seconds()))
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 

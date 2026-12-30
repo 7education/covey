@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -21,6 +22,9 @@ type AuthMode struct {
 }
 
 func ParseAuthMode(mode, domain, recovery string, policy *sso.LoginPolicy) (AuthMode, error) {
+	if policy != nil && len(policy.SystemAdmins) > 0 && (mode != "sso_only" || recovery == "") {
+		return AuthMode{}, errors.New("system_admin_identities requires sso_only and loopback recovery")
+	}
 	if (mode == "" || mode == "default") && domain == "" && recovery == "" {
 		return AuthMode{}, nil
 	}
@@ -95,4 +99,48 @@ func (s *Server) CheckSignIn(ctx context.Context) error {
 		return errors.New("COVEY_SSO_DEFAULT_DOMAIN must be verified with mandatory SSO")
 	}
 	return nil
+}
+
+const adminSessionPrefix = "oidc.operator."
+
+// As for ordinary OIDC sessions, the database authenticates the hash of
+// the ENTIRE cookie. The marker cannot be added to an existing session.
+// Bind it to the policy that admitted this login so reloading a changed
+// policy invalidates the privilege, even when the address stays the same.
+// The browser receives neither the provider subject nor the policy.
+func adminSessionToken(random string, policy *sso.LoginPolicy, email string) string {
+	data, _ := json.Marshal(policy) // Only strings and slices of strings/identities.
+	return adminSessionPrefix + random + "." + hashToken(random+"\x00"+email+"\x00"+string(data))
+}
+
+// Check the live link as well as the sign-in proof. The active seat can
+// change, but the original identity must still belong to the same account
+// in the organisation enforcing SSO for its verified domain.
+func (s *Server) validAdminSession(r *http.Request, p identity.Principal, token string) bool {
+	if s.AuthMode.domain == "" || s.AuthMode.recovery == "" || recoveryRequest(r) ||
+		p.ViaAPIKey || p.PlatformRole != accounts.RoleUser || s.SSO == nil || s.SSO.LoginPolicy == nil {
+		return false
+	}
+	policy := s.SSO.LoginPolicy
+	random, _, ok := strings.Cut(strings.TrimPrefix(token, adminSessionPrefix), ".")
+	email := strings.ToLower(p.Email)
+	if !ok || len(random) != 64 || token != adminSessionToken(random, policy, email) {
+		return false
+	}
+	for _, grant := range policy.SystemAdmins {
+		if grant.Email != email {
+			continue
+		}
+		var valid bool
+		err := s.Pool.QueryRow(r.Context(), `SELECT EXISTS (
+			SELECT 1 FROM account_identities i
+			JOIN org_sso o ON o.org_id=i.org_id AND o.issuer=i.issuer
+			JOIN org_sso_domains d ON d.org_id=i.org_id AND d.domain=$5
+			JOIN humans h ON h.account_id=i.account_id AND h.org_id=i.org_id AND h.expires_at IS NULL
+			WHERE i.account_id=$1 AND i.issuer=$2 AND i.subject=$3
+			  AND o.client_id=$4 AND o.required AND d.verified_at IS NOT NULL
+		)`, p.AccountID, policy.Issuer, grant.Subject, policy.ClientID, sso.DomainOf(email)).Scan(&valid)
+		return err == nil && valid
+	}
+	return false
 }

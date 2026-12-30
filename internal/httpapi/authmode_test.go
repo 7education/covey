@@ -44,3 +44,16 @@ func TestAuthMode(t *testing.T) {
 		t.Fatal("ordinary API key")
 	}
 }
+
+func TestOperatorNeedsSSOAndRecovery(t *testing.T) {
+	p := &sso.LoginPolicy{Domains: []string{"example.org"}, LocalOnly: []string{"ops@example.org"}, SystemAdmins: []sso.SystemAdminIdentity{{Email: "op@example.org", Subject: "one"}}}
+	if _, err := ParseAuthMode("default", "", "", p); err == nil {
+		t.Fatal("operator allowed on default listener")
+	}
+	if _, err := ParseAuthMode("sso_only", "example.org", "", p); err == nil {
+		t.Fatal("operator allowed without recovery")
+	}
+	if _, err := ParseAuthMode("sso_only", "example.org", "127.0.0.1:8496", p); err != nil {
+		t.Fatal(err)
+	}
+}

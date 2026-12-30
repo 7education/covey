@@ -561,7 +561,7 @@ Removing the last administrator or signing in without mandatory SSO fails
 closed in this mode. Removing a group at the provider does not immediately
 invalidate existing sessions or API keys. Revoke them separately when needed.
 
-With this policy active, system administrators and local-only addresses
+With this policy active, accounts with a stored system administrator role and local-only addresses
 cannot sign in via organisation SSO. Linked accounts must keep their email.
 Use a tested local system administrator for recovery. A local-only entry
 does not override an organisation password restriction. Test the policy
@@ -590,10 +590,35 @@ identity provider outage. Existing browser sessions must sign in again.
 Ordinary API keys and runner authentication continue to work.
 
 The optional recovery listener accepts only system administrators whose
-addresses are in the login policy's local_only list. These accounts and
-system administrators cannot use public sessions or API keys. Use a
+addresses are in the login policy's local_only list. Accounts with a stored
+system administrator role cannot use public sessions or API keys. Use a
 trusted local client, SSH tunnel or Kubernetes pod port-forward to the
 loopback listener. Keep it out of services, ingress and reverse proxies.
 Restrict access to the network namespace and port-forward permission.
 Use a separate browser profile with HTTPS for secure cookies or a local
 API client. To return to the default mode remove all three settings.
+
+### Individual system administrators through SSO
+
+In SSO-only mode an operator can grant installation-wide administration to a
+specific identity for a fresh browser session. Keep a working loopback recovery
+listener and a separate local administrator. Deploy a compatible server before
+adding this field to the existing instance login policy:
+
+```json
+{"system_admin_identities":[{"subject":"provider-subject-123","email":"operator@example.org"}]}
+```
+
+Check the exact case-sensitive OIDC `sub` for this client with the provider.
+The issuer, client, verified email and subject must match. Mandatory SSO,
+verified domain ownership and the existing group checks still apply. A
+partial match on email or subject is refused. No group gains platform rights.
+The organisation role remains independent and the account's stored platform
+role does not change. Check the effective `PlatformRole` on `/api/v1/auth/me`.
+
+Operator sessions expire after at most one hour without sliding renewal.
+Existing sessions and API keys never inherit this elevation. A policy change
+invalidates operator cookies when loaded by all replicas. To withdraw a grant,
+remove the entry, restart all replicas and revoke the user's sessions before
+reinstating any previous policy. Provider-side changes alone do not revoke
+already issued sessions. Remove this field before reverting to an older server.

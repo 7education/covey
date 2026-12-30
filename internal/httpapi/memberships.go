@@ -71,6 +71,8 @@ func (s *Server) handleSwitchOrg(w http.ResponseWriter, r *http.Request) {
 		mapErr(w, err)
 		return
 	}
+	// Switching seats never changes the authenticated account's instance role.
+	p.PlatformRole = principalFrom(r).PlatformRole
 	writeJSON(w, http.StatusOK, p)
 }
 

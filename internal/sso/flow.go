@@ -117,6 +117,9 @@ type Result struct {
 	SeatID    uuid.UUID
 	OrgID     uuid.UUID
 	Email     string
+	// SystemAdmin is valid only for this verified sign-in. Never persist it
+	// on accounts or on the organisation seat.
+	SystemAdmin bool
 	// Linked: an existing account was bound to the provider identity now.
 	Linked bool
 	// Created: the account did not exist before.
@@ -220,7 +223,25 @@ func (s *Service) finish(ctx context.Context, f flow, code, redirectURI string) 
 	if c.EmailVerified != nil && !*c.EmailVerified {
 		return Result{}, fmt.Errorf("%w: %s", ErrUnverified, email)
 	}
-	return s.resolve(ctx, f.Org, cfg, idt.Issuer, idt.Subject, email, strings.TrimSpace(c.Name), role)
+	// Check the signed subject here, not just the set of linked identities:
+	// more than one identity can be associated with an account.
+	admin := false
+	if policy := s.LoginPolicy; policy != nil && len(policy.SystemAdmins) > 0 {
+		if !cfg.Required || idt.Issuer != policy.Issuer || cfg.ClientID != policy.ClientID {
+			return Result{}, errPolicy
+		}
+		for _, grant := range policy.SystemAdmins {
+			if grant.Subject == idt.Subject || grant.Email == email {
+				if grant.Subject != idt.Subject || grant.Email != email {
+					return Result{}, errPolicy
+				}
+				admin = true
+			}
+		}
+	}
+	res, err := s.resolve(ctx, f.Org, cfg, idt.Issuer, idt.Subject, email, strings.TrimSpace(c.Name), role)
+	res.SystemAdmin = err == nil && admin
+	return res, err
 }
 
 // resolve binds the provider identity to an account and the account to a

@@ -11,15 +11,23 @@ import (
 	"covey/internal/identity"
 )
 
+// SystemAdminIdentity is one operator-approved identity at the policy's
+// issuer and client. Subjects are opaque, case-sensitive provider identifiers.
+type SystemAdminIdentity struct {
+	Subject string `json:"subject"`
+	Email   string `json:"email"`
+}
+
 // LoginPolicy is an optional instance-wide restriction on organisation SSO.
 // It cannot grant membership or replace domain ownership verification.
 type LoginPolicy struct {
-	Issuer         string   `json:"issuer"`
-	ClientID       string   `json:"client_id"`
-	Domains        []string `json:"domains"`
-	Groups         []string `json:"groups"`
-	OrgAdminGroups []string `json:"org_admin_groups,omitempty"`
-	LocalOnly      []string `json:"local_only"`
+	Issuer         string                `json:"issuer"`
+	ClientID       string                `json:"client_id"`
+	Domains        []string              `json:"domains"`
+	Groups         []string              `json:"groups"`
+	OrgAdminGroups []string              `json:"org_admin_groups,omitempty"`
+	SystemAdmins   []SystemAdminIdentity `json:"system_admin_identities,omitempty"`
+	LocalOnly      []string              `json:"local_only"`
 }
 
 var errPolicy = errors.New("sso: login denied by instance policy")
@@ -62,6 +70,18 @@ func ParseLoginPolicy(raw string) (*LoginPolicy, error) {
 			return nil, invalid
 		}
 	}
+	subjects, emails := map[string]bool{}, map[string]bool{}
+	for _, grant := range p.SystemAdmins {
+		sub, email := grant.Subject, grant.Email
+		if sub == "" || strings.TrimSpace(sub) != sub || strings.ContainsAny(sub, "*\x00") ||
+			email != strings.ToLower(strings.TrimSpace(email)) || strings.Count(email, "@") != 1 ||
+			strings.HasPrefix(email, "@") || strings.ContainsAny(email, "* \t\n\r\x00") ||
+			!slices.Contains(p.Domains, DomainOf(email)) || slices.Contains(p.LocalOnly, email) ||
+			subjects[sub] || emails[email] {
+			return nil, invalid
+		}
+		subjects[sub], emails[email] = true, true
+	}
 	return &p, nil
 }
 
@@ -86,10 +106,10 @@ func (p *LoginPolicy) loginRole(c claims, required bool) (string, error) {
 	if json.Unmarshal(c.Groups, &groups) != nil {
 		return "", errPolicy
 	}
+	if !required && (len(p.OrgAdminGroups) > 0 || len(p.SystemAdmins) > 0) {
+		return "", errPolicy
+	}
 	if len(p.OrgAdminGroups) > 0 {
-		if !required {
-			return "", errPolicy
-		}
 		for _, g := range groups {
 			if slices.Contains(p.OrgAdminGroups, g) {
 				return identity.RoleOrgAdmin, nil
