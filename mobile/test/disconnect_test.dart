@@ -45,12 +45,18 @@ Future<void> _start(WidgetTester tester, ProfileStore profiles) async {
 /// for the Mac app without its entitlement (#407).
 class _RefusingProfiles extends MemoryProfileStore {
   @override
-  Future<void> write(String instance, String key, {String orgId = '', String label = ''}) async =>
-      throw Exception('errSecMissingEntitlement');
+  Future<void> write(
+    String instance,
+    String key, {
+    String orgId = '',
+    String label = '',
+    String account = '',
+    bool personal = false,
+  }) async => throw Exception('errSecMissingEntitlement');
 }
 
 void main() {
-  setUp(() => Prefs.instance.inMemory({'tour.team': '1'}));
+  setUp(() => Prefs.instance.inMemory({'tour.team': '1', 'level': 'standard'}));
 
   testWidgets('a refused delete does not keep anybody signed in', (tester) async {
     final profiles = _StubbornProfiles();

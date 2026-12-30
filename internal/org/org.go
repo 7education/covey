@@ -7,8 +7,6 @@ package org
 import (
 	"context"
 	"errors"
-	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -59,16 +57,12 @@ type Organization struct {
 	// the code there and files its issues there; both from the same address,
 	// because reporting against code you have not read produces symptoms.
 	// Empty = not set up, and then nothing about it stands in any prompt.
-	PlatformRepoSystem  string `json:"platform_repo_system"`
-	PlatformRepoProject string `json:"platform_repo_project"`
-	// OfficeFurnishing says how densely the office is furnished — "sparse",
-	// "normal" or "rich" (#325). A property of the building, and the building
-	// belongs to the organisation: set once by an admin, seen by everyone.
-	OfficeFurnishing string    `json:"office_furnishing"`
-	FleetKilled      bool      `json:"fleet_killed"`
-	HumanCount       int       `json:"human_count"`
-	AgentCount       int       `json:"agent_count"`
-	CreatedAt        time.Time `json:"created_at"`
+	PlatformRepoSystem  string    `json:"platform_repo_system"`
+	PlatformRepoProject string    `json:"platform_repo_project"`
+	FleetKilled         bool      `json:"fleet_killed"`
+	HumanCount          int       `json:"human_count"`
+	AgentCount          int       `json:"agent_count"`
+	CreatedAt           time.Time `json:"created_at"`
 }
 
 type Human struct {
@@ -332,7 +326,8 @@ func loginFor(ctx context.Context, tx pgx.Tx, email, displayName, passwordHash s
 		verified, shared bool
 	)
 	err := tx.QueryRow(ctx, `SELECT a.id, a.email_verified_at IS NOT NULL,
-			a.platform_role <> 'user' OR EXISTS (SELECT 1 FROM humans h WHERE h.account_id = a.id)
+			a.platform_role <> 'user' OR EXISTS (SELECT 1 FROM humans h JOIN organizations o ON o.id = h.org_id
+				WHERE h.account_id = a.id AND o.personal_account_id IS NULL)
 		FROM accounts a WHERE a.email=$1 FOR UPDATE OF a`, email).Scan(&accountID, &verified, &shared)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -363,11 +358,18 @@ func loginFor(ctx context.Context, tx pgx.Tx, email, displayName, passwordHash s
 // are copied from the account; the profile starts empty and is the new
 // organisation's to fill in. An unknown account or organisation is ErrNotFound.
 func (s *Store) AddMember(ctx context.Context, orgID, accountID uuid.UUID, role string) (Human, error) {
+	return addMemberIn(ctx, s.pool, orgID, accountID, role)
+}
+
+// addMemberIn is AddMember against a pool or a transaction.
+func addMemberIn(ctx context.Context, q interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}, orgID, accountID uuid.UUID, role string) (Human, error) {
 	h := Human{ID: uuid.New(), OrgID: orgID, Role: role,
 		Profile: Profile{Identities: map[string]string{}, Custom: map[string]string{}}}
-	err := s.pool.QueryRow(ctx, `INSERT INTO humans (id, org_id, account_id, email, display_name, password_hash, role)
+	err := q.QueryRow(ctx, `INSERT INTO humans (id, org_id, account_id, email, display_name, password_hash, role)
 		SELECT $1, o.id, a.id, a.email, COALESCE(NULLIF(a.display_name, ''), a.email), a.password_hash, $4
-		FROM accounts a, organizations o WHERE o.id=$2 AND a.id=$3
+		FROM accounts a, organizations o WHERE o.id=$2 AND a.id=$3 AND o.personal_account_id IS NULL
 		RETURNING email, display_name, created_at`, h.ID, orgID, accountID, role).
 		Scan(&h.Email, &h.DisplayName, &h.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -476,7 +478,8 @@ func (s *Store) UpdateHuman(ctx context.Context, orgID, id uuid.UUID, upd HumanU
 		// own logins, never one that works elsewhere too (#688).
 		if !upd.OwnLogin {
 			var shared bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM humans WHERE account_id=$1 AND id<>$2)
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM humans h JOIN organizations o ON o.id = h.org_id
+						WHERE h.account_id=$1 AND h.id<>$2 AND o.personal_account_id IS NULL)
 					OR (SELECT platform_role <> 'user' FROM accounts WHERE id=$1)`, accountID, id).Scan(&shared); err != nil {
 				return Human{}, err
 			}
@@ -574,8 +577,9 @@ func removeSeat(ctx context.Context, tx pgx.Tx, orgID, id uuid.UUID) error {
 	// a seat left the session stays valid and lands where a sign-in would, on
 	// the "no organisation" page. API keys are bound to the seat and do go.
 	if _, err := tx.Exec(ctx, `UPDATE http_sessions s SET human_id = (
-			SELECT h.id FROM humans h WHERE h.account_id = s.account_id AND h.id <> $1
-			ORDER BY h.created_at LIMIT 1)
+			SELECT h.id FROM humans h JOIN organizations o ON o.id = h.org_id
+			WHERE h.account_id = s.account_id AND h.id <> $1 AND h.expires_at IS NULL
+			ORDER BY o.personal_account_id IS NOT NULL, h.created_at LIMIT 1)
 		WHERE s.human_id = $1`, id); err != nil {
 		return err
 	}
@@ -587,6 +591,31 @@ func removeSeat(ctx context.Context, tx pgx.Tx, orgID, id uuid.UUID) error {
 
 // ErrLastSystemAdmin: the account is the installation's last system admin.
 var ErrLastSystemAdmin = errors.New("the last system administrator of the installation cannot be deleted")
+
+// ErrStillMember: the account has a seat in an organisation.
+var ErrStillMember = errors.New("you are a member of an organization — its administrator has to remove you first")
+
+// MayLeave says whether a person may delete their own account (#1001): not
+// while they are somebody's member, and not as the last system admin.
+func (s *Store) MayLeave(ctx context.Context, accountID uuid.UUID) error {
+	var member, last bool
+	err := s.pool.QueryRow(ctx, `SELECT
+			EXISTS (SELECT 1 FROM humans h JOIN organizations o ON o.id=h.org_id
+				WHERE h.account_id=a.id AND h.expires_at IS NULL AND o.personal_account_id IS NULL),
+			a.platform_role='system_admin' AND NOT EXISTS (SELECT 1 FROM accounts b WHERE b.platform_role='system_admin' AND b.id<>a.id)
+		FROM accounts a WHERE a.id=$1`, accountID).Scan(&member, &last)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return ErrNotFound
+	case err != nil:
+		return err
+	case last:
+		return ErrLastSystemAdmin
+	case member:
+		return ErrStillMember
+	}
+	return nil
+}
 
 // DeleteAccount deletes a login with every seat it holds (#732). Each seat
 // goes the way DeleteHuman takes it; the account's own rows (sessions, API
@@ -621,6 +650,10 @@ func (s *Store) DeleteAccount(ctx context.Context, accountID uuid.UUID) error {
 	type seat struct {
 		id, org uuid.UUID
 		role    string
+	}
+	// The account's own workspace goes with it, and with everything in it.
+	if _, err := tx.Exec(ctx, `DELETE FROM organizations WHERE personal_account_id=$1`, accountID); err != nil {
+		return err
 	}
 	rows, err := tx.Query(ctx, `SELECT id, org_id, role FROM humans WHERE account_id=$1 ORDER BY created_at FOR UPDATE`, accountID)
 	if err != nil {
@@ -673,10 +706,10 @@ func ensureOtherAdmin(ctx context.Context, tx pgx.Tx, orgID, exceptID uuid.UUID)
 // is at the same time the operator role of the deployment instance — a
 // dedicated super-admin level only follows with the OIDC build-out.
 func (s *Store) ListOrgs(ctx context.Context) ([]Organization, error) {
-	rows, err := s.pool.Query(ctx, `SELECT o.id, o.name, o.description, o.office_furnishing, o.fleet_killed, o.created_at,
+	rows, err := s.pool.Query(ctx, `SELECT o.id, o.name, o.description, o.fleet_killed, o.created_at,
 			(SELECT count(*) FROM humans h WHERE h.org_id=o.id),
 			(SELECT count(*) FROM agents a WHERE a.org_id=o.id)
-		FROM organizations o ORDER BY o.created_at`)
+		FROM organizations o WHERE o.personal_account_id IS NULL ORDER BY o.created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -684,7 +717,7 @@ func (s *Store) ListOrgs(ctx context.Context) ([]Organization, error) {
 	var list []Organization
 	for rows.Next() {
 		var o Organization
-		if err := rows.Scan(&o.ID, &o.Name, &o.Description, &o.OfficeFurnishing, &o.FleetKilled, &o.CreatedAt, &o.HumanCount, &o.AgentCount); err != nil {
+		if err := rows.Scan(&o.ID, &o.Name, &o.Description, &o.FleetKilled, &o.CreatedAt, &o.HumanCount, &o.AgentCount); err != nil {
 			return nil, err
 		}
 		list = append(list, o)
@@ -759,34 +792,13 @@ func (s *Store) GetOrg(ctx context.Context, id uuid.UUID) (Organization, error) 
 	var o Organization
 	err := s.pool.QueryRow(ctx,
 		`SELECT id, name, description, platform_repo_system, platform_repo_project,
-			office_furnishing, fleet_killed, created_at FROM organizations WHERE id=$1`, id).
+			fleet_killed, created_at FROM organizations WHERE id=$1`, id).
 		Scan(&o.ID, &o.Name, &o.Description, &o.PlatformRepoSystem, &o.PlatformRepoProject,
-			&o.OfficeFurnishing, &o.FleetKilled, &o.CreatedAt)
+			&o.FleetKilled, &o.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return o, ErrNotFound
 	}
 	return o, err
-}
-
-// OfficeFurnishings are the densities the office knows. The names are the
-// API's vocabulary, not the interface's: the web app translates them.
-var OfficeFurnishings = []string{"sparse", "normal", "rich"}
-
-// SetOrgOfficeFurnishing stores how densely the office is furnished (#325).
-// Anything but the three known values is refused here, not in the handler:
-// whoever writes the column writes one of three words.
-func (s *Store) SetOrgOfficeFurnishing(ctx context.Context, id uuid.UUID, furnishing string) error {
-	if !slices.Contains(OfficeFurnishings, furnishing) {
-		return fmt.Errorf("office furnishing must be one of %v, got %q", OfficeFurnishings, furnishing)
-	}
-	tag, err := s.pool.Exec(ctx, `UPDATE organizations SET office_furnishing=$1 WHERE id=$2`, furnishing, id)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
 }
 
 // SetOrgDescription stores what this organisation does (spec/20). Empty is

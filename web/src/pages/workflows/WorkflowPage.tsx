@@ -1,7 +1,7 @@
 /* One workflow (#560, #565): edit it on a canvas, watch it live, follow its
    runs, read and write it as text. The definition comes from the API and
    goes back as the text the engine parses; runs are read as they change. */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
@@ -40,6 +40,7 @@ import {
 } from "../../api";
 import { fmtDelta } from "../../format";
 import { ConfirmDialog } from "../../components/Modal";
+import { useConfigClosed } from "../../components/ConfigSource";
 import { canManage } from "../agent/roles";
 import { BlockIcon, CanvasContext, edgeTypes, nodeTypes, unstaffed, type CanvasState, type Tab } from "./canvas";
 import { DecisionCard } from "./ChatCards";
@@ -112,7 +113,9 @@ function Editor({ me }: { me: Principal }) {
   const [params] = useSearchParams();
   const qc = useQueryClient();
   const flow = useReactFlow();
-  const manage = canManage(me.Role);
+  // Running a workflow is work and stays; writing it may be closed (#915).
+  const operate = canManage(me.Role);
+  const manage = operate && !useConfigClosed();
   const navigate = useNavigate();
   const [deleting, setDeleting] = useState<"ask" | "busy" | null>(null);
   const [deleteError, setDeleteError] = useState("");
@@ -122,7 +125,7 @@ function Editor({ me }: { me: Principal }) {
   const agentsQ = useQuery({ queryKey: ["agents"], queryFn: () => api<Agent[] | null>("/agents"), staleTime: 60_000 });
   const agents = useMemo(() => agentsQ.data ?? [], [agentsQ.data]);
   const targetsQ = useQuery({ queryKey: ["targets"], queryFn: () => api<TargetPlugin[] | null>("/targets"), staleTime: 60_000 });
-  const systems = useMemo(() => (targetsQ.data ?? []).filter((p) => p.enabled).map((p) => p.name).sort(), [targetsQ.data]);
+  const systems = useMemo(() => (targetsQ.data ?? []).filter((p) => p.enabled && !p.personal).map((p) => p.name).sort(), [targetsQ.data]);
 
   const [doc, setDoc] = useState<Doc | null>(null);
   const [nodes, setNodes] = useState<Node[]>([]);
@@ -132,6 +135,8 @@ function Editor({ me }: { me: Principal }) {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [textDraft, setTextDraft] = useState<string | null>(null);
+  // What the text was when somebody began to change it.
+  const draftOf = useRef("");
 
   const linked = params.get("run");
   const [tab, setTab] = useState<Tab>(linked ? "run" : "edit");
@@ -169,6 +174,12 @@ function Editor({ me }: { me: Principal }) {
     return () => clearTimeout(id);
   }, [dirty, source]);
 
+  const check = (text: string) => {
+    checkWorkflow(text)
+      .then((r) => setProblems(r.problems))
+      .catch(() => undefined);
+  };
+
   const change = (f: (d: Doc) => Doc) => {
     setDoc((d) => (d ? f(d) : d));
     setDirty(true);
@@ -187,7 +198,8 @@ function Editor({ me }: { me: Principal }) {
       }
       setDirty(false);
       setLoadedVersion(0); // take up the saved version as the server parsed it
-      setTextDraft(null);
+      // Saving the canvas leaves a text somebody has begun where it is.
+      if (text !== undefined) setTextDraft(null);
       setMessage(res.warning ?? t("workflows.saved", { n: res.version }));
       await qc.invalidateQueries({ queryKey: ["workflow", ref] });
       await qc.invalidateQueries({ queryKey: ["workflows"] });
@@ -337,7 +349,14 @@ function Editor({ me }: { me: Principal }) {
   };
 
   const switchTab = (next: Tab) => {
-    if (next === "file") setTextDraft(null);
+    // A text somebody has begun is kept (#970). Where the workflow changed
+    // underneath it, saving it would take that change back: that is asked.
+    if (textDraft !== null && next !== tab) {
+      const drop = next === "file" && draftOf.current !== source && confirm(t("workflows.file.draftBehind"));
+      if (drop) setTextDraft(null);
+      // The findings belong to what is shown.
+      check(next === "file" && !drop ? textDraft : source);
+    }
     setTab(next);
     if (next !== "run") setSelected(null);
     setSelectedLink(null);
@@ -359,7 +378,7 @@ function Editor({ me }: { me: Principal }) {
     return (
       <div className="wf-page wf-center">
         <p className="wf-muted">{isNotFound(wfQ.error) ? t("workflows.notFound") : (wfQ.error as Error).message}</p>
-        <Link to="/workflows">{t("nav.workflows")}</Link>
+        <Link to="/workflows">{t("place.flows")}</Link>
       </div>
     );
   }
@@ -383,9 +402,10 @@ function Editor({ me }: { me: Principal }) {
   const current: WorkflowRun | undefined = runQ.data;
   const at = current ? doc.blocks[current.step] : undefined;
   if (current && at?.type === "approval" && current.state === "waiting") {
-    const may = manage || namesMe(at.cfg.who, me);
+    const may = operate || namesMe(at.cfg.who, me);
     waiting = (
       <DecisionCard
+        key={current.id}
         recipient={String(at.cfg.who || doc.meta.owner)}
         kind={`${t("workflows.chat.kindApproval")} · ${current.case}`}
         question={renderAsk(String(at.cfg.ask ?? ""), current)}
@@ -474,7 +494,7 @@ function Editor({ me }: { me: Principal }) {
             setSelected(null);
           }}
           onEnd={
-            manage
+            operate
               ? async (reason) => {
                   await cancelWorkflowRun(ref, current.id, reason);
                   await refreshRuns();
@@ -490,7 +510,7 @@ function Editor({ me }: { me: Principal }) {
           filter={runFilter}
           step={runStep}
           query={runQuery}
-          canStart={manage && doc.meta.mode !== "off"}
+          canStart={operate && doc.meta.mode !== "off"}
           onFilter={setRunFilter}
           onStep={setRunStep}
           onQuery={setRunQuery}
@@ -507,7 +527,7 @@ function Editor({ me }: { me: Principal }) {
     <div className="wf-page">
       <div className="wf-editor-head">
         <div className="wf-crumb">
-          <Link to="/workflows">{t("nav.workflows")}</Link>
+          <Link to="/workflows">{t("place.flows")}</Link>
           <span>/</span>
           <b>{doc.meta.name}</b>
           <span className="wf-pill mute">{t("workflows.versionN", { n: wfQ.data.version })}</span>
@@ -650,10 +670,9 @@ function Editor({ me }: { me: Principal }) {
                     readOnly={!manage}
                     value={textDraft ?? source}
                     onChange={(e) => {
+                      if (textDraft === null) draftOf.current = source;
                       setTextDraft(e.target.value);
-                      checkWorkflow(e.target.value)
-                        .then((r) => setProblems(r.problems))
-                        .catch(() => undefined);
+                      check(e.target.value);
                     }}
                   />
                 </div>

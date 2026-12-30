@@ -50,13 +50,14 @@ func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
 	if s.Orch != nil {
 		sorgen = s.Orch.WakeTroubles()
 	}
+	hosts := s.agentHosts(r)
 	out := make([]agentWithPhase, 0, len(list))
 	for _, a := range list {
 		acc := lv.Of(a.ID)
 		if acc.Level < access.View {
 			a = metaOnly(a)
 		}
-		e := agentWithPhase{Agent: a, Access: accessName(acc)}
+		e := agentWithPhase{Agent: a, Access: accessName(acc), Host: hosts[a.ID]}
 		if ph, ok := phasen[a.ID]; ok {
 			p := ph
 			e.Phase = &p
@@ -93,6 +94,10 @@ type agentWithPhase struct {
 	// ones beside it, and the reason lives in the raw events (#139). A status
 	// nobody is shown is a status nobody acts on.
 	Wake *orchestrator.WakeTrouble `json:"wake_trouble,omitempty"`
+	// Host is the person's computer the agent works on (#885); absent for one
+	// on the organisation's own hosts. Only in the list, where it marks who
+	// stops working when a laptop is closed.
+	Host *agentHostView `json:"host,omitempty"`
 	// BudgetSpentUSD is the spend in the current period of the agent's own
 	// budget (budget_period): this month's cost for a monthly cap, the whole
 	// history otherwise. Only on the single-agent view and only with a cap —
@@ -117,10 +122,15 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 		Runtime     string `json:"runtime"`
 		// Visibility (FR-004): private, department or org. Empty: org for the
 		// manage roles, as before, private for everybody else.
-		Visibility string `json:"visibility"`
+		Visibility string      `json:"visibility"`
+		Look       agents.Look `json:"look"`
 	}
 	if err := readJSON(r, &in); err != nil || in.Slug == "" || in.DisplayName == "" {
 		writeErr(w, http.StatusBadRequest, "slug and display_name are required")
+		return
+	}
+	if err := in.Look.Check(); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	manages := slices.Contains(manageRoles, p.Role)
@@ -150,6 +160,12 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		mapErr(w, err)
 		return
+	}
+	if in.Look != (agents.Look{}) {
+		if a, err = s.Registry.UpdateProfile(r.Context(), p.OrgID, a.ID, agents.ProfileUpdate{Look: &in.Look}); err != nil {
+			mapErr(w, err)
+			return
+		}
 	}
 	if in.Visibility != string(access.Org) {
 		if err := s.accessStore().SetSettings(r.Context(), p.OrgID, a.ID, p.ID,
@@ -466,7 +482,7 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "title is required")
 		return
 	}
-	t, err := s.Backlog.Create(r.Context(), p.OrgID, id, in.Title, in.Body, "manual:"+p.Email, in.Priority)
+	t, err := s.Backlog.CreateBy(r.Context(), p.OrgID, id, p.ID, in.Title, in.Body, "manual:"+p.Email, in.Priority)
 	if err != nil {
 		mapErr(w, err)
 		return
@@ -483,6 +499,38 @@ func (s *Server) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 	}
 	p := principalFrom(r)
 	t, err := s.Backlog.Cancel(r.Context(), id, "discarded by "+p.Email)
+	if err != nil {
+		mapErr(w, err)
+		return
+	}
+	s.publishTask(t)
+	writeJSON(w, http.StatusOK, t)
+}
+
+// handlePutOffTask moves the moment before which an open task is not started
+// (#956); without one it starts now.
+func (s *Server) handlePutOffTask(w http.ResponseWriter, r *http.Request) {
+	id, err := parseID(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	var in struct {
+		Until *time.Time `json:"until"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	note := "started now"
+	if in.Until != nil {
+		if !in.Until.After(time.Now()) {
+			writeErr(w, http.StatusBadRequest, "the time is over")
+			return
+		}
+		note = "put off until " + in.Until.UTC().Format(time.RFC3339)
+	}
+	t, err := s.Backlog.PutOff(r.Context(), id, in.Until, principalFrom(r).Email, note)
 	if err != nil {
 		mapErr(w, err)
 		return
@@ -850,10 +898,19 @@ func (s *Server) handleUpdateAgentProfile(w http.ResponseWriter, r *http.Request
 		return
 	}
 	p := principalFrom(r)
-	var in profilePatch
+	var in struct {
+		profilePatch
+		Look *agents.Look `json:"look"`
+	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request")
 		return
+	}
+	if in.Look != nil {
+		if err := in.Look.Check(); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	a, err := s.Registry.UpdateProfile(r.Context(), p.OrgID, id, agents.ProfileUpdate{
 		JobTitle:         trimPtr(in.JobTitle),
@@ -861,6 +918,7 @@ func (s *Server) handleUpdateAgentProfile(w http.ResponseWriter, r *http.Request
 		Phone:            trimPtr(in.Phone),
 		Responsibilities: trimPtr(in.Responsibilities),
 		Custom:           in.Custom,
+		Look:             in.Look,
 	})
 	if err != nil {
 		mapErr(w, err)
@@ -1041,7 +1099,7 @@ func (s *Server) handleSetModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	model := strings.TrimSpace(in.Model)
-	if msg := checkModel(a.Runtime, model); msg != "" {
+	if msg := s.checkAgentModel(r.Context(), a, model); msg != "" {
 		writeErr(w, http.StatusBadRequest, msg)
 		return
 	}
@@ -1112,7 +1170,7 @@ func (s *Server) handleSetEffort(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	effort := strings.TrimSpace(in.Effort)
-	if msg := checkEffort(a.Runtime, effort); msg != "" {
+	if msg := s.checkAgentEffort(r.Context(), a, effort); msg != "" {
 		writeErr(w, http.StatusBadRequest, msg)
 		return
 	}
@@ -1753,51 +1811,14 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "field approve (true|false) missing")
 		return
 	}
-	// An approval for a change whose own route is org_admin/security only
-	// (an egress host, a target system switched on) is decided by those
-	// roles too. The route below is open to the manage roles, and without
-	// this the seat the direct route refuses could approve its agent's
-	// request instead (spec/06).
-	if p.Role != identity.RoleOrgAdmin && p.Role != identity.RoleSecurity {
-		pending, err := s.Obs.GetApproval(r.Context(), p.OrgID, id)
-		if err != nil {
-			mapErr(w, err)
+	if err := s.mayDecide(r.Context(), p, id); err != nil {
+		var no refusal
+		if errors.As(err, &no) {
+			writeErr(w, no.status, no.why)
 			return
 		}
-		if orchestrator.SecurityOwnedApproval(pending.Action) {
-			writeErr(w, http.StatusForbidden,
-				pending.Action+" changes what only org_admin or security may change — only they may decide it")
-			return
-		}
-	}
-	// Under the scoped access model the decision follows the agent (FR-004):
-	// who may give it work decides its approvals; security decides them all.
-	if p.Role != identity.RoleSecurity {
-		pending, err := s.Obs.GetApproval(r.Context(), p.OrgID, id)
-		if err != nil {
-			mapErr(w, err)
-			return
-		}
-		acc, m, err := s.accessStore().For(r.Context(), p.OrgID, p.ID, p.Role, pending.AgentID)
-		if err != nil {
-			mapErr(w, err)
-			return
-		}
-		if m == access.ModelScoped && acc.Level < access.Meta {
-			writeErr(w, http.StatusNotFound, "not found")
-			return
-		}
-		if !mayDecideApproval(m, p.Role, acc, pending.Origin) {
-			switch {
-			case m == access.ModelOpen:
-				writeErr(w, http.StatusForbidden, "only org_admin, agent_owner and security decide approvals")
-			case pending.Origin == observability.OriginWork:
-				writeErr(w, http.StatusForbidden, "only who may give this agent work decides its approvals")
-			default:
-				writeErr(w, http.StatusForbidden, "a guard rail asked for this approval: security or the agent's owner decides it")
-			}
-			return
-		}
+		mapErr(w, err)
+		return
 	}
 	appr, err := s.Obs.DecideApproval(r.Context(), p.OrgID, id, *in.Approve, &p.ID)
 	if err != nil {
@@ -1826,6 +1847,51 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request) {
 	// so it has to be told what to perform it with.
 	s.Orch.OnApprovalDecidedWithText(r.Context(), appr, corrected)
 	writeJSON(w, http.StatusOK, appr)
+}
+
+// refusal is a no with its status and its reason.
+type refusal struct {
+	status int
+	why    string
+}
+
+func (r refusal) Error() string { return r.why }
+
+// mayDecide is nil where the seat decides this approval, and a refusal where
+// it does not — for every way a decision reaches covey.
+func (s *Server) mayDecide(ctx context.Context, p identity.Principal, id uuid.UUID) error {
+	if p.Role == identity.RoleSecurity {
+		return nil
+	}
+	pending, err := s.Obs.GetApproval(ctx, p.OrgID, id)
+	if err != nil {
+		return err
+	}
+	// An approval for a change whose own route is org_admin/security only
+	// (an egress host, a target system switched on) is decided by those
+	// roles too. The route is open to the manage roles, and without this the
+	// seat the direct route refuses could approve its agent's request instead
+	// (spec/06).
+	if p.Role != identity.RoleOrgAdmin && orchestrator.SecurityOwnedApproval(pending.Action) {
+		return refusal{http.StatusForbidden, pending.Action + " changes what only org_admin or security may change — only they may decide it"}
+	}
+	// Under the scoped access model the decision follows the agent (FR-004):
+	// who may give it work decides its approvals; security decides them all.
+	acc, m, err := s.accessStore().For(ctx, p.OrgID, p.ID, p.Role, pending.AgentID)
+	if err != nil {
+		return err
+	}
+	switch {
+	case m == access.ModelScoped && acc.Level < access.Meta:
+		return refusal{http.StatusNotFound, "not found"}
+	case mayDecideApproval(m, p.Role, acc, pending.Origin):
+		return nil
+	case m == access.ModelOpen:
+		return refusal{http.StatusForbidden, "only org_admin, agent_owner and security decide approvals"}
+	case pending.Origin == observability.OriginWork:
+		return refusal{http.StatusForbidden, "only who may give this agent work decides its approvals"}
+	}
+	return refusal{http.StatusForbidden, "a guard rail asked for this approval: security or the agent's owner decides it"}
 }
 
 // --- Guard-Rails (M6) ---
@@ -2174,6 +2240,8 @@ func (s *Server) handleListAgentSecrets(w http.ResponseWriter, r *http.Request) 
 		mapErr(w, err)
 		return
 	}
+	// The logins have a list of their own (#961).
+	previews = slices.DeleteFunc(previews, func(p secrets.KeyPreview) bool { return secrets.IsSignIn(p.Key) })
 	if previews == nil {
 		previews = []secrets.KeyPreview{}
 	}
@@ -2196,6 +2264,10 @@ func (s *Server) handlePutAgentSecret(w http.ResponseWriter, r *http.Request) {
 		// Only whitespace is no value: trimmed at use, it is empty, and an
 		// agent-scoped one would shadow the organisation's secret (#442).
 		writeErr(w, http.StatusBadRequest, "value missing")
+		return
+	}
+	if secrets.IsSignIn(key) {
+		writeErr(w, http.StatusBadRequest, "logins and sessions are kept with the agent's logins")
 		return
 	}
 	if err := s.Secrets.PutAgent(r.Context(), p.OrgID, agentID, key, in.Value); err != nil {

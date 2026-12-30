@@ -19,6 +19,7 @@ import (
 	"covey/internal/guardrails"
 	"covey/internal/identity"
 	"covey/internal/sandbox"
+	"covey/internal/secrets"
 	"covey/internal/skills"
 )
 
@@ -54,6 +55,10 @@ type bundleAgent struct {
 	// but leaves the function empty produces a colleague nobody can find in the
 	// team directory by what they do.
 	JobTitle string `json:"job_title,omitempty"`
+	// Look is the agent's bird (#888), written out in full on export so that it
+	// is the same under another slug. What a bundle leaves out comes from the
+	// slug.
+	Look agents.Look `json:"look,omitzero"`
 	// WebhookEnabled: on import a FRESH token is generated — the token itself
 	// is a secret and is never part of the bundle.
 	WebhookEnabled bool `json:"webhook_enabled,omitempty"`
@@ -213,6 +218,7 @@ func (s *Server) buildBundle(ctx context.Context, orgID, agentID uuid.UUID, incl
 			BudgetPeriod:   exportBudgetPeriod(a.BudgetPeriod),
 			Services:       a.Services,
 			JobTitle:       a.JobTitle,
+			Look:           a.Look.Resolved(a.Slug),
 		},
 	}
 	if a.SupervisorID != nil {
@@ -335,7 +341,9 @@ func (s *Server) buildBundle(ctx context.Context, orgID, agentID uuid.UUID, incl
 			return agentBundle{}, err
 		}
 		for _, kp := range agentPrev {
-			sec.AgentKeys = append(sec.AgentKeys, kp.Key)
+			if !secrets.IsSignIn(kp.Key) { // whoever takes the bundle over has other logins
+				sec.AgentKeys = append(sec.AgentKeys, kp.Key)
+			}
 		}
 		sort.Strings(sec.OrgKeys)
 		sort.Strings(sec.AgentKeys)
@@ -597,6 +605,11 @@ func (s *Server) handleImportAgent(w http.ResponseWriter, r *http.Request) {
 	// infrastructure and not like a bundle typo. Checked against the engine
 	// it will land on, not against a fixed list.
 	b.Agent.Effort = strings.TrimSpace(b.Agent.Effort)
+	// Not in a personal workspace: containers beside the sandbox run on the
+	// platform's hosts, and a trigger address is an organisation's.
+	if p.Personal {
+		b.Agent.Services, b.Agent.WebhookEnabled = nil, false
+	}
 	importRuntime := b.Agent.Runtime
 	if importRuntime == "" {
 		importRuntime = agents.DefaultRuntime
@@ -612,6 +625,10 @@ func (s *Server) handleImportAgent(w http.ResponseWriter, r *http.Request) {
 	b.Agent.Model = strings.TrimSpace(b.Agent.Model)
 	if msg := checkModel(importRuntime, b.Agent.Model); msg != "" {
 		writeErr(w, http.StatusBadRequest, "agent.model: "+msg)
+		return
+	}
+	if err := b.Agent.Look.Check(); err != nil {
+		writeErr(w, http.StatusBadRequest, "agent."+err.Error())
 		return
 	}
 	period, ok := guardrails.NormalizeBudgetPeriod(strings.TrimSpace(b.Agent.BudgetPeriod))
@@ -648,8 +665,8 @@ func (s *Server) handleImportAgent(w http.ResponseWriter, r *http.Request) {
 		if len(b.Guardrails) > 0 {
 			restricted = append(restricted, "guardrails")
 		}
-		if len(b.EgressTemplates) > 0 || len(parseEgressFile(b.Files["EGRESS.md"]).Templates) > 0 ||
-			len(parseEgressFile(b.Files["EGRESS.md"]).Hosts) > 0 {
+		if len(b.EgressTemplates) > 0 || len(egress.ParseFile(b.Files["EGRESS.md"]).Templates) > 0 ||
+			len(egress.ParseFile(b.Files["EGRESS.md"]).Hosts) > 0 {
 			restricted = append(restricted, "egress")
 		}
 		access := agents.ParseAccess(b.Files["ACCESS.md"])
@@ -800,8 +817,8 @@ func (s *Server) handleImportAgent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if jt := strings.TrimSpace(b.Agent.JobTitle); jt != "" {
-		if _, err := s.Registry.UpdateProfile(ctx, p.OrgID, a.ID, agents.ProfileUpdate{JobTitle: &jt}); err != nil {
+	if jt := strings.TrimSpace(b.Agent.JobTitle); jt != "" || b.Agent.Look != (agents.Look{}) {
+		if _, err := s.Registry.UpdateProfile(ctx, p.OrgID, a.ID, agents.ProfileUpdate{JobTitle: &jt, Look: &b.Agent.Look}); err != nil {
 			mapErr(w, err)
 			return
 		}

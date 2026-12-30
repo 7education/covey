@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api, photoUrl, post, ROLES, type Human, type Principal } from "../api";
+import { InviteForm, OpenInvitations } from "../components/Invitations";
 import { Avatar } from "../components/person";
 
 /** `embedded` leaves the own page head out — in the administration panel
@@ -11,7 +12,8 @@ import { Avatar } from "../components/person";
 export default function Users({ me, embedded }: { me: Principal; embedded?: boolean }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<"" | "invite" | "create">("");
+  const [invited, setInvited] = useState("");
   const users = useQuery({
     queryKey: ["users"],
     queryFn: () => api<Human[]>("/users"),
@@ -21,7 +23,7 @@ export default function Users({ me, embedded }: { me: Principal; embedded?: bool
   if (users.isError) {
     return (
       <div>
-        {!embedded && <h1 className="text-[22px] mb-3">{t("users.title")}</h1>}
+        {!embedded && <h1 className="page-title mb-3">{t("users.title")}</h1>}
         <p className="muted">{t("users.noAccess", { role: me.Role })}</p>
       </div>
     );
@@ -30,7 +32,7 @@ export default function Users({ me, embedded }: { me: Principal; embedded?: bool
   const list = users.data ?? [];
   return (
     <div>
-      {!embedded && <h1 className="text-[22px] mb-2">{t("users.title")}</h1>}
+      {!embedded && <h1 className="page-title mb-2">{t("users.title")}</h1>}
       {/* The list first (#743). Single sign-on has its own tab, the form
           opens on demand: adding someone is the rare case, looking up who
           is here and what they may do the common one. */}
@@ -39,19 +41,44 @@ export default function Users({ me, embedded }: { me: Principal; embedded?: bool
           {t("users.desc")}
         </p>
         {!adding && (
-          <button className="btn primary sm" onClick={() => setAdding(true)}>
-            {t("users.add")}
-          </button>
+          <span className="flex gap-2">
+            <button
+              className="btn primary sm"
+              onClick={() => {
+                setInvited("");
+                setAdding("invite");
+              }}
+            >
+              {t("invite.button")}
+            </button>
+            <button className="btn sm" onClick={() => setAdding("create")}>
+              {t("users.add")}
+            </button>
+          </span>
         )}
       </div>
       <RoleHelp />
-      {adding && (
+      {adding === "invite" && (
+        <InviteForm
+          onSent={(email) => {
+            setInvited(email);
+            setAdding("");
+          }}
+          onCancel={() => setAdding("")}
+        />
+      )}
+      {invited && (
+        <p className="text-sm" role="status">
+          {t("invite.sent", { email: invited })}
+        </p>
+      )}
+      {adding === "create" && (
         <CreateUser
           onDone={() => {
-            setAdding(false);
+            setAdding("");
             qc.invalidateQueries({ queryKey: ["users"] });
           }}
-          onCancel={() => setAdding(false)}
+          onCancel={() => setAdding("")}
         />
       )}
       <div className="muted text-xs mb-2">{t("users.count", { count: list.length })}</div>
@@ -60,6 +87,7 @@ export default function Users({ me, embedded }: { me: Principal; embedded?: bool
           <UserRow key={u.id} user={u} me={me} />
         ))}
       </div>
+      <OpenInvitations />
     </div>
   );
 }

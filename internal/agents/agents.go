@@ -72,6 +72,8 @@ type Agent struct {
 	// (org.Profile): function, contact, platform identifiers and the values of
 	// the org-wide configurable profile fields — agents are employees (spec/02).
 	org.Profile
+	// Look is what was chosen of the agent's bird; the rest comes from the slug.
+	Look      Look    `json:"look,omitzero"`
 	Killed    bool    `json:"killed"`
 	BudgetUSD float64 `json:"budget_usd"`
 	// BudgetPeriod is what BudgetUSD is measured against: "lifetime" (the
@@ -178,12 +180,12 @@ type Registry struct {
 
 func NewRegistry(pool *pgxpool.Pool) *Registry { return &Registry{pool: pool} }
 
-const agentCols = "id, org_id, slug, display_name, runtime, model, effort, max_turns, status, owner_id, supervisor_id, department_id, job_title, identities, phone, responsibilities, custom, killed, budget_usd, budget_period, budget_paused_until, runtime_id, voice_id, webhook_token, COALESCE(recording_level,''), recording_retention_days, sandbox_image, runner_tags, services, warm_sandbox, hired_at, created_at, updated_at, visibility, visibility_level"
+const agentCols = "id, org_id, slug, display_name, runtime, model, effort, max_turns, status, owner_id, supervisor_id, department_id, job_title, identities, phone, responsibilities, custom, look, killed, budget_usd, budget_period, budget_paused_until, runtime_id, voice_id, webhook_token, COALESCE(recording_level,''), recording_retention_days, sandbox_image, runner_tags, services, warm_sandbox, hired_at, created_at, updated_at, visibility, visibility_level"
 
 func scanAgent(row pgx.Row) (Agent, error) {
 	var a Agent
 	err := row.Scan(&a.ID, &a.OrgID, &a.Slug, &a.DisplayName, &a.Runtime, &a.Model, &a.Effort, &a.MaxTurns, &a.Status,
-		&a.OwnerID, &a.SupervisorID, &a.DepartmentID, &a.JobTitle, &a.Identities, &a.Phone, &a.Responsibilities, &a.Custom,
+		&a.OwnerID, &a.SupervisorID, &a.DepartmentID, &a.JobTitle, &a.Identities, &a.Phone, &a.Responsibilities, &a.Custom, &a.Look,
 		&a.Killed, &a.BudgetUSD, &a.BudgetPeriod, &a.BudgetPausedUntil, &a.RuntimeID, &a.VoiceID, &a.WebhookToken, &a.RecordingLevel, &a.RecordingRetentionDays, &a.SandboxImage, &a.RunnerTags, &a.Services, &a.WarmSandbox, &a.HiredAt, &a.CreatedAt, &a.UpdatedAt, &a.Visibility, &a.VisibilityLevel)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, ErrNotFound
@@ -231,6 +233,13 @@ const (
 // the detour around the name lock.
 func IsDoctor(a Agent) bool { return a.Slug == DoctorSlug }
 
+// MaxPersonalAgents is how many agents a personal workspace has room for,
+// unless the operator gave it a number of its own (#1000).
+const MaxPersonalAgents = 3
+
+// ErrWorkspaceFull: a personal workspace has all the agents it may have.
+var ErrWorkspaceFull = errors.New("the personal workspace has no room for another agent")
+
 func (r *Registry) create(ctx context.Context, orgID uuid.UUID, slug, displayName, runtime string, ownerID *uuid.UUID, draft bool) (Agent, error) {
 	if runtime == "" {
 		runtime = DefaultRuntime
@@ -242,14 +251,43 @@ func (r *Registry) create(ctx context.Context, orgID uuid.UUID, slug, displayNam
 	if slug == DoctorSlug {
 		displayName = DoctorName
 	}
+	// A personal workspace (#948): a bounded number of agents, on the one
+	// engine its model access is for. Here, so that no way in goes past it.
+	var personal bool
+	var have, room int
+	err := r.pool.QueryRow(ctx, `SELECT personal_account_id IS NOT NULL, COALESCE(personal_max_agents, $2),
+		(SELECT count(*) FROM agents WHERE org_id=o.id) FROM organizations o WHERE o.id=$1`, orgID, MaxPersonalAgents).Scan(&personal, &room, &have)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return Agent{}, err
+	}
+	if personal {
+		if have >= room {
+			return Agent{}, fmt.Errorf("%w: it has room for %d", ErrWorkspaceFull, room)
+		}
+		runtime = DefaultRuntime
+	}
 	hired := "now()"
 	if draft {
 		hired = "NULL"
 	}
-	row := r.pool.QueryRow(ctx, `INSERT INTO agents (id, org_id, slug, display_name, runtime, owner_id, hired_at)
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return Agent{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	a, err := scanAgent(tx.QueryRow(ctx, `INSERT INTO agents (id, org_id, slug, display_name, runtime, owner_id, hired_at)
 		VALUES ($1,$2,$3,$4,$5,$6,`+hired+`) RETURNING `+agentCols,
-		uuid.New(), orgID, slug, displayName, runtime, ownerID)
-	return scanAgent(row)
+		uuid.New(), orgID, slug, displayName, runtime, ownerID))
+	if err != nil {
+		return Agent{}, err
+	}
+	// What an agent without a configuration may use already.
+	for _, acc := range EffectiveAccess("") {
+		if _, err := tx.Exec(ctx, "INSERT INTO system_accesses (agent_id, system) VALUES ($1,$2)", a.ID, acc.System); err != nil {
+			return Agent{}, err
+		}
+	}
+	return a, tx.Commit(ctx)
 }
 
 // Hire ends the draft state: from this moment the agent is dispatched, its
@@ -735,7 +773,16 @@ func (r *Registry) SetSlug(ctx context.Context, id uuid.UUID, slug string) error
 	if !slugRe.MatchString(slug) {
 		return fmt.Errorf("slug may only contain lowercase letters, digits and hyphens")
 	}
-	tag, err := r.pool.Exec(ctx, "UPDATE agents SET slug=$2, updated_at=now() WHERE id=$1", id, slug)
+	// The bird a colleague is known by outlives the slug it was drawn from.
+	a, err := r.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	look := a.Look
+	if a.Slug != slug {
+		look = look.Resolved(a.Slug)
+	}
+	tag, err := r.pool.Exec(ctx, "UPDATE agents SET slug=$2, look=$3, updated_at=now() WHERE id=$1", id, slug, look)
 	if err != nil {
 		if strings.Contains(err.Error(), "unique") || strings.Contains(err.Error(), "duplicate") {
 			return fmt.Errorf("slug already taken")
@@ -797,6 +844,8 @@ type ProfileUpdate struct {
 	Phone            *string
 	Responsibilities *string
 	Custom           map[string]string
+	// Look replaces the whole look; the zero value goes back to the slug's.
+	Look *Look
 }
 
 // UpdateProfile writes the agent's employee master data. orgID prevents
@@ -827,6 +876,12 @@ func (r *Registry) UpdateProfile(ctx context.Context, orgID, id uuid.UUID, upd P
 	if upd.Custom != nil {
 		a.Custom = org.NormalizeCustom(upd.Custom)
 	}
+	if upd.Look != nil {
+		if err := upd.Look.Check(); err != nil {
+			return Agent{}, err
+		}
+		a.Look = *upd.Look
+	}
 	if a.Identities == nil {
 		a.Identities = map[string]string{}
 	}
@@ -834,8 +889,8 @@ func (r *Registry) UpdateProfile(ctx context.Context, orgID, id uuid.UUID, upd P
 		a.Custom = map[string]string{}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE agents SET job_title=$2, identities=$3, phone=$4,
-			responsibilities=$5, custom=$6, updated_at=now() WHERE id=$1`,
-		id, a.JobTitle, a.Identities, a.Phone, a.Responsibilities, a.Custom); err != nil {
+			responsibilities=$5, custom=$6, look=$7, updated_at=now() WHERE id=$1`,
+		id, a.JobTitle, a.Identities, a.Phone, a.Responsibilities, a.Custom, a.Look); err != nil {
 		return Agent{}, err
 	}
 	return a, tx.Commit(ctx)
@@ -854,7 +909,7 @@ func (r *Registry) SetDepartment(ctx context.Context, id uuid.UUID, deptID *uuid
 // compiles the system prompt and materialises ACCESS.md for the broker.
 func (r *Registry) SaveConfig(ctx context.Context, agentID uuid.UUID, files map[string]string, createdBy *uuid.UUID) (ConfigVersion, error) {
 	compiled := CompilePrompt(files)
-	accesses := ParseAccess(files["ACCESS.md"])
+	accesses := EffectiveAccess(files["ACCESS.md"])
 	heartbeats, err := ParseHeartbeat(files["HEARTBEAT.md"])
 	if err != nil {
 		return ConfigVersion{}, fmt.Errorf("HEARTBEAT.md: %w", err)

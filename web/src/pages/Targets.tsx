@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api, del, patch, post, type MCPTool, type Principal, type TargetPlugin } from "../api";
@@ -6,10 +6,13 @@ import { ConfirmDialog, Modal } from "../components/Modal";
 import { TargetIcon, hasBrandMark } from "../components/TargetIcon";
 import { TargetSetupWizard } from "./targets/SetupWizard";
 import { CatalogTab } from "./targets/Catalog";
+import { inWorkspace } from "../places";
 import { TeamsAppPanel } from "./targets/TeamsApp";
 import { TeamsUserPanel } from "./targets/TeamsUser";
+import { useConfigClosed } from "../components/ConfigSource";
 import { GitHubAppOutcome } from "./targets/GitHubApp";
 import { secretValueProps } from "../noAutofill";
+import { Refused } from "../components/Refused";
 
 const kindKey: Record<TargetPlugin["kind"], string> = {
   builtin: "targets.kindBuiltin",
@@ -89,7 +92,9 @@ export default function Targets({ me }: { me: Principal }) {
     queryFn: () => api<TargetPlugin[] | null>("/targets"),
   });
 
+  const personal = inWorkspace(me);
   const canEdit = me.Role === "org_admin" || me.Role === "security";
+  const closed = useConfigClosed();
   const invalidate = () => qc.invalidateQueries({ queryKey: ["targets"] });
 
   const toggle = useMutation({
@@ -155,19 +160,21 @@ export default function Targets({ me }: { me: Principal }) {
   return (
     <div>
       <div className="flex items-baseline gap-3 mb-2">
-        <h1 className="text-[22px]">{t("targets.title")}</h1>
-        <span className="muted">{t("targets.subtitle")}</span>
+        <h1 className="page-title">{t("place.connections")}</h1>
+        <span className="muted">{t(personal ? "personal.connections" : "targets.subtitle")}</span>
       </div>
-      <p className="muted text-xs mb-4" style={{ maxWidth: 640 }}>
-        {t("targets.desc")}
-      </p>
+      {!personal && (
+        <p className="muted text-xs mb-4" style={{ maxWidth: 640 }}>
+          {t("targets.desc")}
+        </p>
+      )}
 
-      <TeamsAppPanel me={me} />
+      {!personal && <TeamsAppPanel me={me} />}
       <GitHubAppOutcome />
-      <TeamsUserPanel me={me} />
+      {!personal && <TeamsUserPanel me={me} />}
 
-      <nav className="subnav" role="tablist" aria-label={t("targets.title")}>
-        {(["available", "active", "store"] as Tab[]).map((tb) => (
+      <nav className="subnav" role="tablist" aria-label={t("place.connections")}>
+        {((personal ? ["available", "active"] : ["available", "active", "store"]) as Tab[]).map((tb) => (
           <button
             key={tb}
             role="tab"
@@ -287,10 +294,15 @@ export default function Targets({ me }: { me: Principal }) {
           canEdit={canEdit}
           onClose={() => setDetail(null)}
           onToggle={() => toggle.mutate({ name: open.name, enabled: !open.enabled })}
-          togglePending={toggle.isPending}
-          onDelete={() => setConfirmDel(open)}
+          togglePending={closed || toggle.isPending}
+          onDelete={() => {
+            remove.reset();
+            setConfirmDel(open);
+          }}
           onDiscover={(token) => discover.mutate({ name: open.name, token })}
           discoverPending={discover.isPending}
+          toggleRefused={<Refused of={toggle} at={(v) => v.name === open.name} />}
+          discoverRefused={<Refused of={discover} at={(v) => v.name === open.name} />}
         />
       )}
       {confirmDel && (
@@ -302,6 +314,7 @@ export default function Targets({ me }: { me: Principal }) {
           onConfirm={() => remove.mutate(confirmDel.name)}
         >
           <p className="text-sm">{t("targets.deleteConfirm", { name: confirmDel.name })}</p>
+          <Refused of={remove} />
         </ConfirmDialog>
       )}
       {form === "manifest" && <ManifestForm onClose={() => setForm(null)} onDone={invalidate} />}
@@ -357,7 +370,7 @@ function TargetCard({
         <button className="btn sm" onClick={onDetails}>
           {t("targets.details")}
         </button>
-        {canEdit && (
+        {canEdit && !p.personal && (
           <button className={`btn sm${p.enabled ? "" : " cta"}`} onClick={onSetup}>
             {t("targets.wizard.open")}
           </button>
@@ -376,6 +389,8 @@ function TargetDetail({
   onDelete,
   onDiscover,
   discoverPending,
+  toggleRefused,
+  discoverRefused,
 }: {
   plugin: TargetPlugin;
   canEdit: boolean;
@@ -385,6 +400,8 @@ function TargetDetail({
   onDelete: () => void;
   onDiscover: (token?: string) => void;
   discoverPending: boolean;
+  toggleRefused: ReactNode;
+  discoverRefused: ReactNode;
 }) {
   const { t } = useTranslation();
   const [token, setToken] = useState("");
@@ -429,7 +446,7 @@ function TargetDetail({
             </span>
           </div>
           {p.manifest?.url && (
-            <div className="mono text-[11px] muted mt-1" style={{ wordBreak: "break-all" }}>
+            <div className="mono text-xs muted mt-1" style={{ wordBreak: "break-all" }}>
               {p.manifest.url}
             </div>
           )}
@@ -443,6 +460,7 @@ function TargetDetail({
         </p>
       </section>
 
+      {p.personal && <p className="text-xs secondary" style={{ lineHeight: 1.65 }}>{t("connect.targetsHint")}</p>}
       {p.setup_doc && (
         <section className="tgt-sec">
           <h3 className="tgt-sec-h">{t("targets.setup")}</h3>
@@ -471,7 +489,7 @@ function TargetDetail({
                 type="password"
                 placeholder={t("targets.tokenPlaceholder")}
                 className="mono"
-                style={{ fontSize: 11, flex: 1, maxWidth: 320 }}
+                style={{ fontSize: 12, flex: 1, maxWidth: 320 }}
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
               />
@@ -484,8 +502,10 @@ function TargetDetail({
               </button>
             </div>
           )}
+          {discoverRefused}
         </section>
       )}
+      {toggleRefused}
     </Modal>
   );
 }

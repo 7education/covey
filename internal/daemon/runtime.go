@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/benjaminLedel/covey-plugin-sdk/target"
@@ -98,6 +99,13 @@ type RunSpec struct {
 	// where ~/.claude, the wiki working copy and the dependency caches live.
 	WorkDir string
 	Env     []string // extra ENV (e.g. COVEY_ACTION_PORT, brokered keys)
+	// BaseURL and Models are what the agent's SEAT says about the endpoint
+	// behind the engine (#859): where it is, and which model ids it serves
+	// (first = default). Both empty for a seat that names none — then the
+	// engine's own endpoint and declaration apply. Only an engine that declares
+	// a configurable endpoint reads them (RuntimeDescriptor.Endpoint).
+	BaseURL string
+	Models  []string
 	// MCPConfig is the MCP server document the runtime is started with — the
 	// action proxy, so target actions arrive as typed tools instead of as a curl
 	// in the shell (actionmcp.go). Empty = without, the shell route as before.
@@ -111,6 +119,7 @@ type RunResult struct {
 	Error          string
 	CorrelationKey string
 	Question       string
+	Suggestions    []string // short answers offered beside Question (#903)
 	Memory         string
 	SessionID      string
 	CostUSD        float64
@@ -182,11 +191,24 @@ func childEnv(extra ...string) []string {
 // covey_status is the closing line the compiled config demands from the runtime
 // (see agents.ProtocolInstructions).
 type covey_status struct {
-	Status         string `json:"status"`
-	Result         string `json:"result"`
-	CorrelationKey string `json:"correlation_key"`
-	Question       string `json:"question"`
-	Memory         string `json:"memory"`
+	Status         string         `json:"status"`
+	Result         string         `json:"result"`
+	CorrelationKey string         `json:"correlation_key"`
+	Question       string         `json:"question"`
+	Suggestions    suggestionList `json:"suggestions"`
+	Memory         string         `json:"memory"`
+}
+
+// suggestionList reads a list of strings and takes anything else for none: a
+// nicety written in the wrong shape must not cost the run its status line.
+type suggestionList []string
+
+func (l *suggestionList) UnmarshalJSON(b []byte) error {
+	var list []string
+	if json.Unmarshal(b, &list) == nil {
+		*l = list
+	}
+	return nil
 }
 
 const statusMarker = "COVEY_STATUS:"
@@ -207,12 +229,58 @@ func ParseStatusLine(output string) (covey_status, bool) {
 	}
 	var st covey_status
 	if err := json.Unmarshal([]byte(rest), &st); err != nil {
-		return covey_status{}, false
+		if err := json.Unmarshal([]byte(requoted(rest)), &st); err != nil {
+			return covey_status{}, false
+		}
 	}
 	if st.Status == "" {
 		return covey_status{}, false
 	}
 	return st, true
+}
+
+var statusKey = regexp.MustCompile(`[{,]\s*"(status|result|correlation_key|question|suggestions|memory)"\s*:\s*`)
+
+// requoted escapes the quotation marks inside the values of a status line
+// (#964). Models write „so" without thinking of the JSON around it. The keys
+// are known, so a value ends where the next key begins.
+func requoted(line string) string {
+	keys := statusKey.FindAllStringSubmatchIndex(line, -1)
+	if len(keys) == 0 {
+		return line
+	}
+	var b strings.Builder
+	for i, k := range keys {
+		b.WriteString(line[k[0]:k[1]])
+		end := strings.LastIndexByte(line, '}')
+		if i+1 < len(keys) {
+			end = keys[i+1][0]
+		}
+		if end < k[1] {
+			return line
+		}
+		v := strings.TrimSpace(line[k[1]:end])
+		if len(v) < 2 || v[0] != '"' || v[len(v)-1] != '"' {
+			b.WriteString(v)
+			continue
+		}
+		b.WriteByte('"')
+		inner := v[1 : len(v)-1]
+		for j := 0; j < len(inner); j++ {
+			switch c := inner[j]; {
+			case c == '\\' && j+1 < len(inner):
+				b.WriteString(inner[j : j+2])
+				j++
+			case c == '"':
+				b.WriteString(`\"`)
+			default:
+				b.WriteByte(c)
+			}
+		}
+		b.WriteByte('"')
+	}
+	b.WriteByte('}')
+	return b.String()
 }
 
 // replyBefore is the text of a run's final message before its last
@@ -230,7 +298,10 @@ func applyStatus(res *RunResult, output string) {
 	st, ok := ParseStatusLine(output)
 	if !ok {
 		res.Status = "done"
-		res.Result = strings.TrimSpace(output)
+		// A status line nobody can read is no text for a person either.
+		if res.Result = replyBefore(output); res.Result == "" {
+			res.Result = strings.TrimSpace(output)
+		}
 		return
 	}
 	res.Reply = replyBefore(output)
@@ -245,6 +316,7 @@ func applyStatus(res *RunResult, output string) {
 		res.Status = "blocked"
 		res.CorrelationKey = st.CorrelationKey
 		res.Question = st.Question
+		res.Suggestions = st.Suggestions
 	case "done", "escalated":
 		res.Status = st.Status
 		res.Result = st.Result

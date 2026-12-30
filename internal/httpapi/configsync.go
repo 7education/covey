@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -22,7 +23,7 @@ import (
 //
 // The keywords of both file formats stay German (system:/scope:/tools: with
 // the value "alle", templates: with "keine", - host: with notiz:) — they are
-// the data format that agents.ParseAccess and parseEgressFile read, and
+// the data format that agents.ParseAccess and egress.ParseFile read, and
 // existing config versions carry them.
 
 // errNeedsSecurityRole: the principal wants to change something via text edit
@@ -77,6 +78,10 @@ func (s *Server) renderAccessFile(ctx context.Context, agentID uuid.UUID) (strin
 	if len(accs) == 0 {
 		b.WriteString("# (no systems — the broker refuses every credential request)\n")
 	}
+	// Said, because leaving the line out gives the browser back (#949).
+	if !slices.ContainsFunc(accs, func(a agents.SystemAccess) bool { return a.System == agents.BrowserSystem }) {
+		fmt.Fprintf(&b, "- system: %s   scope: %s\n", agents.BrowserSystem, agents.NoScope)
+	}
 	for _, a := range accs {
 		fmt.Fprintf(&b, "- system: %s", a.System)
 		if len(a.Scopes) > 0 {
@@ -96,24 +101,6 @@ func (s *Server) renderAccessFile(ctx context.Context, agentID uuid.UUID) (strin
 		b.WriteString("\n")
 	}
 	return b.String(), nil
-}
-
-// egressSpec is the agent-editable part of EGRESS.md: template names and own
-// hosts. Base allowlist/ENV are org-wide and informational only.
-type egressSpec struct {
-	Templates []string
-	Hosts     []hostSpec
-}
-
-type hostSpec struct{ Pattern, Note string }
-
-func (e *egressSpec) hasHost(pattern string) bool {
-	for _, h := range e.Hosts {
-		if h.Pattern == pattern {
-			return true
-		}
-	}
-	return false
 }
 
 // renderEgressFile builds EGRESS.md from the agent's egress store.
@@ -186,42 +173,6 @@ func (s *Server) renderEgressFile(ctx context.Context, orgID, agentID uuid.UUID)
 	return b.String(), nil
 }
 
-// parseEgressFile reads EGRESS.md: one "templates:" line (comma separated,
-// "keine" = empty) and "- host:" lines with an optional notiz. Comments (#)
-// and everything else are ignored.
-func parseEgressFile(content string) egressSpec {
-	var spec egressSpec
-	for _, line := range strings.Split(content, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if rest, ok := strings.CutPrefix(line, "templates:"); ok {
-			for _, name := range strings.Split(rest, ",") {
-				name = strings.TrimSpace(name)
-				if name == "" || strings.EqualFold(name, "keine") || name == "-" {
-					continue
-				}
-				spec.Templates = append(spec.Templates, name)
-			}
-			continue
-		}
-		line = strings.TrimSpace(strings.TrimPrefix(line, "-"))
-		if rest, ok := strings.CutPrefix(line, "host:"); ok {
-			var h hostSpec
-			if pattern, note, found := strings.Cut(rest, "notiz:"); found {
-				h.Pattern, h.Note = strings.TrimSpace(pattern), strings.TrimSpace(note)
-			} else {
-				h.Pattern = strings.TrimSpace(rest)
-			}
-			if h.Pattern != "" && !spec.hasHost(h.Pattern) {
-				spec.Hosts = append(spec.Hosts, h)
-			}
-		}
-	}
-	return spec
-}
-
 // prepareConfigApply validates ACCESS.md/EGRESS.md and returns the
 // write-through into the UI stores. Without a security role, text edits to
 // tools and egress are forbidden (the same RBAC as the tabs), and so is giving
@@ -256,15 +207,15 @@ func (s *Server) prepareConfigApply(ctx context.Context, orgID, agentID uuid.UUI
 
 	var accs []agents.SystemAccess
 	if hasAccess {
-		accs = agents.ParseAccess(accessContent)
+		accs = agents.EffectiveAccess(accessContent)
 	}
 
 	// Egress: resolve template names before anything is saved.
-	var spec egressSpec
+	var spec egress.FileSpec
 	var cfg egress.AgentEgress
 	wantTemplates := map[uuid.UUID]bool{}
 	if hasEgress {
-		spec = parseEgressFile(egressContent)
+		spec = egress.ParseFile(egressContent)
 		templates, err := s.EgressStore.ListTemplates(ctx, orgID)
 		if err != nil {
 			return nil, err

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api, post, put, type Agent } from "../api";
+import { Refused, settled } from "./Refused";
 
 /* Access per agent (FR-004). Three pieces:
  *   AgentAccessPanel   — who sees the agent and how; its owner changes it.
@@ -234,7 +235,7 @@ export function MetaOnlyNotice({ agent, role }: { agent: Agent; role: string }) 
   });
   const mayBreak = role === "security" || role === "auditor";
   return (
-    <div className="card mb-4" style={{ borderStyle: "dashed" }}>
+    <div className="card mb-4">
       <div className="text-sm" style={{ fontWeight: 600, marginBottom: 2 }}>{t("access.metaTitle")}</div>
       <p className="muted text-xs" style={{ maxWidth: 640 }}>{t("access.metaLead")}</p>
       {mayBreak && (
@@ -276,6 +277,7 @@ type OrgAccess = {
   private_agent_max: number;
   private_agent_budget_usd: number;
   private_sharing: "owner" | "org_admin";
+  personal_computers: boolean;
 };
 type Preview = {
   changes: { human_id: string; email: string; agent_id: string; agent_name: string; from: string; to: string }[];
@@ -318,6 +320,7 @@ export function OrgAccessSettings({ isAdmin }: { isAdmin: boolean }) {
           </button>
         )}
       </div>
+      <Refused of={load} />
       {preview && (
         <div className="mb-3">
           {preview.changes.length === 0 ? (
@@ -346,7 +349,7 @@ export function OrgAccessSettings({ isAdmin }: { isAdmin: boolean }) {
         <label className="text-xs" htmlFor="org-private-agents">{t("access.org.private")}</label>
         <select
           id="org-private-agents"
-          key={`private:${d.private_agents}`}
+          key={`private:${d.private_agents}:${settled(save)}`}
           defaultValue={d.private_agents}
           disabled={!isAdmin || save.isPending}
           onChange={(e) => save.mutate({ private_agents: e.target.value as OrgAccess["private_agents"] })}
@@ -361,7 +364,7 @@ export function OrgAccessSettings({ isAdmin }: { isAdmin: boolean }) {
           type="number"
           min={0}
           style={{ width: 70 }}
-          key={`max:${d.private_agent_max}`}
+          key={`max:${d.private_agent_max}:${settled(save)}`}
           defaultValue={d.private_agent_max}
           disabled={!isAdmin || save.isPending}
           onBlur={(e) => {
@@ -376,7 +379,7 @@ export function OrgAccessSettings({ isAdmin }: { isAdmin: boolean }) {
           min={0}
           step="any"
           style={{ width: 90 }}
-          key={`budget:${d.private_agent_budget_usd}`}
+          key={`budget:${d.private_agent_budget_usd}:${settled(save)}`}
           defaultValue={d.private_agent_budget_usd}
           disabled={!isAdmin || save.isPending}
           onBlur={(e) => {
@@ -389,7 +392,7 @@ export function OrgAccessSettings({ isAdmin }: { isAdmin: boolean }) {
         <label className="text-xs" htmlFor="org-private-sharing">{t("access.org.sharing")}</label>
         <select
           id="org-private-sharing"
-          key={`sharing:${d.private_sharing}`}
+          key={`sharing:${d.private_sharing}:${settled(save)}`}
           defaultValue={d.private_sharing}
           disabled={!isAdmin || save.isPending}
           onChange={(e) => save.mutate({ private_sharing: e.target.value as OrgAccess["private_sharing"] })}
@@ -399,6 +402,20 @@ export function OrgAccessSettings({ isAdmin }: { isAdmin: boolean }) {
         </select>
       </div>
       <p className="muted text-xs mt-1 mb-0" style={{ maxWidth: 640 }}>{t("access.org.privateBudgetHint")}</p>
+      <div className="flex gap-2 mt-2" style={{ alignItems: "center", flexWrap: "wrap" }}>
+        <label className="text-xs" htmlFor="org-personal-computers">{t("computer.allowTitle")}</label>
+        <select
+          id="org-personal-computers"
+          key={`computers:${d.personal_computers}:${settled(save)}`}
+          defaultValue={d.personal_computers ? "on" : "off"}
+          disabled={!isAdmin || save.isPending}
+          onChange={(e) => save.mutate({ personal_computers: e.target.value === "on" })}
+        >
+          <option value="off">{t("computer.allowOff")}</option>
+          <option value="on">{t("computer.allowOn")}</option>
+        </select>
+      </div>
+      <p className="muted text-xs mt-1 mb-0" style={{ maxWidth: 640 }}>{t("computer.allowText")}</p>
       {save.isError && <p className="text-xs" role="alert" style={{ color: "var(--text-danger)" }}>{(save.error as Error).message}</p>}
     </div>
   );

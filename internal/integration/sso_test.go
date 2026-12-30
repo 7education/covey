@@ -35,6 +35,10 @@ type fakeIdP struct {
 	refuse   string         // non-empty: the token endpoint refuses the client with this description
 	codes    map[string]idpCode
 	clientID string
+	// checkSecret, when set, decides about the client secret.
+	checkSecret func(string) bool
+	// revoked: the tokens handed back, as Apple takes them.
+	revoked []string
 }
 
 type idpCode struct {
@@ -66,7 +70,8 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 	})
 	mux.HandleFunc("GET /authorize", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		if q.Get("client_id") != f.clientID || q.Get("code_challenge_method") != "S256" {
+		apple := q.Get("response_mode") == "form_post"
+		if q.Get("client_id") != f.clientID || (!apple && q.Get("code_challenge_method") != "S256") {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
@@ -74,6 +79,10 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 		code := "code-" + q.Get("state")
 		f.codes[code] = idpCode{claims: f.next, nonce: q.Get("nonce"), challenge: q.Get("code_challenge")}
 		f.mu.Unlock()
+		if apple { // the test plays the page that posts these on
+			json.NewEncoder(w).Encode(map[string]string{"code": code, "state": q.Get("state")})
+			return
+		}
 		back, _ := url.Parse(q.Get("redirect_uri"))
 		bq := back.Query()
 		bq.Set("code", code)
@@ -96,7 +105,8 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 		delete(f.codes, r.PostForm.Get("code"))
 		f.mu.Unlock()
 		sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
-		if !ok || base64.RawURLEncoding.EncodeToString(sum[:]) != c.challenge {
+		if !ok || (c.challenge != "" && base64.RawURLEncoding.EncodeToString(sum[:]) != c.challenge) ||
+			(f.checkSecret != nil && !f.checkSecret(r.PostForm.Get("client_secret"))) {
 			w.WriteHeader(http.StatusBadRequest)
 			json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant"})
 			return
@@ -112,7 +122,17 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 		jws, _ := signer.Sign(payload)
 		idt, _ := jws.CompactSerialize()
 		json.NewEncoder(w).Encode(map[string]any{"access_token": "at", "token_type": "Bearer",
-			"expires_in": 3600, "id_token": idt})
+			"expires_in": 3600, "id_token": idt, "refresh_token": "rt-" + f.clientID})
+	})
+	mux.HandleFunc("POST /auth/revoke", func(w http.ResponseWriter, r *http.Request) {
+		r.ParseForm()
+		if f.checkSecret == nil || !f.checkSecret(r.PostForm.Get("client_secret")) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		f.revoked = append(f.revoked, r.PostForm.Get("token"))
+		f.mu.Unlock()
 	})
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close)

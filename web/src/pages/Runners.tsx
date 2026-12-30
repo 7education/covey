@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { api, patch, post, type Principal } from "../api";
 import { fmtBytes } from "../format";
+import { Refused } from "../components/Refused";
 
 // The runners view (spec/16, stage 5). From the third runner on it is what
 // makes operation workable: which hosts exist, which one carries right now,
@@ -14,6 +15,8 @@ type RunnerView = {
   id: string;
   kind: "builtin" | "remote";
   name: string;
+  /** Whose computer it is; missing on the organisation's own hosts (#935). */
+  owner_name?: string;
   description?: string;
   tags?: string[];
   extra_tags?: string[];
@@ -146,7 +149,7 @@ export default function Runners({ me, embedded = false }: { me: Principal; embed
   return (
     <div className="flex flex-col gap-6">
       <div>
-        {!embedded && <h1 className="text-[22px]">{t("runners.title")}</h1>}
+        {!embedded && <h1 className="page-title">{t("runners.title")}</h1>}
         <p className="muted text-sm">{t("runners.intro")}</p>
       </div>
 
@@ -187,6 +190,9 @@ export default function Runners({ me, embedded = false }: { me: Principal; embed
                     {r.kind === "builtin" && (
                       <div className="muted text-xs">{t("runners.builtinHint")}</div>
                     )}
+                    {r.owner_name && (
+                      <div className="muted text-xs">{t("runners.personalHint", { name: r.owner_name })}</div>
+                    )}
                     {r.capacity?.work_dir && <div className="muted text-xs mono">{r.capacity.work_dir}</div>}
                   </td>
                   <td>
@@ -214,7 +220,7 @@ export default function Runners({ me, embedded = false }: { me: Principal; embed
                       )
                     ) : (
                       <>
-                        <span className="pill mut" title={t("runners.offlineHint")}>
+                        <span className="pill mut" title={r.owner_name ? undefined : t("runners.offlineHint")}>
                           {t("runners.offline")}
                         </span>
                         {/* For a runner that is gone, "since when" is the
@@ -299,6 +305,9 @@ export default function Runners({ me, embedded = false }: { me: Principal; embed
                         </Link>
                       </div>
                     )}
+                    {manage && (
+                      <Refused of={setPaused} at={(v) => v.id === r.id} />
+                    )}
                   </td>
                 </tr>
               ))}
@@ -315,6 +324,7 @@ export default function Runners({ me, embedded = false }: { me: Principal; embed
             <button className="btn" onClick={() => createToken.mutate()} disabled={createToken.isPending}>
               {t("runners.newToken")}
             </button>
+            <Refused of={createToken} />
           </div>
           {token && (
             <div className="flex flex-col gap-2" style={{ marginTop: 4 }}>
@@ -372,6 +382,7 @@ export default function Runners({ me, embedded = false }: { me: Principal; embed
                             {t("runners.revokeToken")}
                           </button>
                         )}
+                        <Refused of={revokeToken} at={(id) => id === tok.id} />
                       </td>
                     </tr>
                   );
@@ -430,6 +441,7 @@ export default function Runners({ me, embedded = false }: { me: Principal; embed
               </>
             )}
           </div>
+          <Refused of={runCleanup} />
           {cleanup && (
             /* What is named is the space actually freed, not the size of what
                is being removed: a block belongs to no single home. Anything

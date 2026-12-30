@@ -1,8 +1,8 @@
 # 25 — SevenCode adapter (a second harness on the gateway)
 
-SevenCode is a coding-agent CLI aimed at the educa AI API. `sevencode --json -p "…"` runs one task headless and prints its events, one JSON line each.
+SevenCode is a coding-agent CLI aimed at the Seven AI API. `sevencode --json -p "…"` runs one task headless and prints its events, one JSON line each.
 
-For covey it is the **fourth engine**, and the interesting part is not that there is a fourth. It is that this one sits in front of the **same gateway** [`educa-ai`](23-educa-adapter.md) already drives: educa-ai reaches educa through the Claude Code harness, SevenCode reaches it through a harness of its own. An organisation on educa therefore gets a choice of agent loop — different tool set, different session handling, different cost of a turn — rather than a second choice of endpoint, which [`18-runtimes-capacity.md`](18-runtimes-capacity.md) deliberately does not count as an engine.
+For covey it is the **fourth engine**, and the interesting part is not that there is a fourth. It is that this one sits in front of the **same gateway** [`educa-ai`](23-educa-adapter.md) already drives: educa-ai reaches educa through the Claude Code harness, SevenCode reaches it through a harness of its own. An organisation on Seven AI therefore gets a choice of agent loop — different tool set, different session handling, different cost of a turn — rather than a second choice of endpoint, which [`18-runtimes-capacity.md`](18-runtimes-capacity.md) deliberately does not count as an engine.
 
 Status: **the surface is read off the 1.0 line the adapter drives** (`internal/daemon/runtime_sevencode.go`, which names the source line of every flag). One real multi-step task against the gateway is still outstanding.
 
@@ -90,6 +90,8 @@ The feed gives SevenCode's own lines and every `*_delta` no line of their own.
 
 **It counts tokens, not money.** There is no cost field, so `Prices()` stays empty for the reason educa's does ([`23`](23-educa-adapter.md)): what a token costs follows from a contract, not a published table.
 
+**It goes out through the egress proxy.** The CLI is a Node program, and Node reads `HTTPS_PROXY` only with `NODE_USE_ENV_PROXY=1`. The runner sets it beside the proxy variables ([`16`](16-runner.md)), so the model endpoint has to be on the allowlist like every other host (#1004).
+
 **It loads skills** from `<home>/.sevencode/skills/<name>/SKILL.md`; `Capabilities.SkillsDir` is `.sevencode/skills`.
 
 ## Open points
@@ -97,7 +99,7 @@ The feed gives SevenCode's own lines and every `*_delta` no line of their own.
 1. **The system prompt.** The CLI has no flag for one, so the compiled config goes in front of the task in the same message — a weaker position than a system turn, and it is the position the closing `COVEY_STATUS:` line is asked from. The way out is `AGENTS.md` under `SEVENCODE_HOME`, which the CLI reads as instructions; since covey points that home at the agent home, it is a file in a directory covey owns.
 2. **The reasoning lever.** The 1.0 line has none, and no model list: `--model` is passed through, and which models exist belongs to the instance behind it. `EffortLevels` stays empty.
 3. **Turn limit, tool scope, MCP.** `MaxTurns` and `AllowedTools` are inert on this engine — the CLI has a mode, not a tool list — and the action proxy's MCP document is not passed: the target actions go by shell through the action port.
-4. **One real task.** A multi-step task against the real gateway (read code, find the defect, fix it, re-run the check) before this engine is offered anywhere, as with educa (`runtime_educa_task_test.go`). A run that completes is not a run that works.
+4. **One real task.** A multi-step task against the real gateway (read code, find the defect, fix it, re-run the check) before this engine is offered anywhere, as with Seven AI (`runtime_educa_task_test.go`). A run that completes is not a run that works.
 
 ## Not done here
 

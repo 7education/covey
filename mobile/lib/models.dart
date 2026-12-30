@@ -1,10 +1,16 @@
 import 'package:flutter/foundation.dart';
 
+import 'api_notices.dart' show NoticeRef, noticeRefs, noticesIn;
+import 'face.dart' show learnLook;
+
 // The shapes the app reads, as the instance writes them. Only the fields the
 // app shows are read; everything else in the JSON is ignored, so a newer
 // instance with more fields does not break an older app.
 
 DateTime? _time(Object? v) => v is String ? DateTime.tryParse(v)?.toLocal() : null;
+
+/// Whose computer an agent works on, as the instance knows it (#885).
+typedef AgentHost = ({String id, String name, bool connected, bool mine});
 
 /// GET /auth/me — the seat this key works from.
 class Me {
@@ -18,6 +24,11 @@ class Me {
     this.id = '',
     this.photoId,
     this.orgId = '',
+    this.systemAdmin = false,
+    this.accountId = '',
+    this.level,
+    this.chatLevel,
+    this.personal = false,
   }) : canChat = canChat ?? canWrite;
 
   factory Me.fromJson(Map<String, dynamic> j) => Me(
@@ -35,7 +46,30 @@ class Me {
     id: j['ID'] as String? ?? '',
     photoId: j['PhotoID'] as String?,
     orgId: j['OrgID'] as String? ?? '',
+    systemAdmin: j['PlatformRole'] == 'system_admin',
+    accountId: j['AccountID'] as String? ?? '',
+    level: j['Level'] as String?,
+    chatLevel: j['ChatLevel'] as String?,
+    personal: j['Personal'] as bool? ?? false,
   );
+
+  /// Runs the installation, not only an organisation on it: the account's
+  /// level, which no organisation hands out.
+  final bool systemAdmin;
+
+  /// The seat is in the person's own workspace (#948), not in an organisation.
+  final bool personal;
+
+  /// The login behind the seat, the same in every organisation.
+  final String accountId;
+
+  /// How much of an agent's work the account wants to see (#931): empty until
+  /// somebody chose, null on an instance older than that.
+  final String? level;
+
+  /// What the conversations show on the technical level (#960): empty while
+  /// they follow it, null on an instance older than that.
+  final String? chatLevel;
 
   /// The organisation of the seat this key works from (#417).
   final String orgId;
@@ -74,6 +108,11 @@ class Me {
     id: id,
     photoId: photoId,
     orgId: orgId,
+    systemAdmin: systemAdmin,
+    accountId: accountId,
+    level: level,
+    chatLevel: chatLevel,
+    personal: personal,
   );
 }
 
@@ -87,19 +126,34 @@ class Agent {
     required this.departmentId,
     required this.killed,
     this.hired = true,
+    this.access = '',
+    this.host,
   });
 
-  factory Agent.fromJson(Map<String, dynamic> j) => Agent(
-    id: j['id'] as String,
-    slug: j['slug'] as String? ?? '',
-    displayName: j['display_name'] as String? ?? '',
-    jobTitle: j['job_title'] as String? ?? '',
-    status: j['status'] as String? ?? '',
-    departmentId: j['department_id'] as String?,
-    killed: j['killed'] as bool? ?? false,
-    // Absent is a draft: the instance leaves hired_at out until the first day.
-    hired: j['hired_at'] != null,
-  );
+  factory Agent.fromJson(Map<String, dynamic> j) {
+    learnLook(j['slug'] as String? ?? '', j['look']);
+    return Agent(
+      id: j['id'] as String,
+      slug: j['slug'] as String? ?? '',
+      displayName: j['display_name'] as String? ?? '',
+      jobTitle: j['job_title'] as String? ?? '',
+      status: j['status'] as String? ?? '',
+      departmentId: j['department_id'] as String?,
+      killed: j['killed'] as bool? ?? false,
+      // Absent is a draft: the instance leaves hired_at out until the first day.
+      hired: j['hired_at'] != null,
+      access: j['access'] as String? ?? '',
+      host: switch (j['host']) {
+        {'id': final String id, 'name': final String name} && final Map<String, dynamic> h => (
+          id: id,
+          name: name,
+          connected: h['connected'] as bool? ?? false,
+          mine: h['mine'] as bool? ?? false,
+        ),
+        _ => null,
+      },
+    );
+  }
 
   final String id;
   final String slug;
@@ -109,42 +163,28 @@ class Agent {
   final String? departmentId;
   final bool killed;
 
+  /// The person's computer it works on (#885); null: the organisation's own.
+  final AgentHost? host;
+
+  /// How much of its work this seat sees and steers ([AgentAccess]).
+  final String access;
+
   /// A draft is not a colleague (spec/27): nobody writes to an applicant.
   bool get isApplicant => status == 'applicant';
 
-  /// Hired and not an application (#414): what the team list and the office
-  /// show. Drafts belong to the administration, where they are hired.
+  /// Hired and not an application (#414): what the team list shows. Drafts belong to the administration, where they are hired.
   final bool hired;
   bool get isColleague => hired && !isApplicant;
 }
 
 class Department {
-  Department({required this.id, required this.name, this.color = ''});
+  Department({required this.id, required this.name});
 
   factory Department.fromJson(Map<String, dynamic> j) =>
-      Department(id: j['id'] as String, name: j['name'] as String? ?? '', color: j['color'] as String? ?? '');
+      Department(id: j['id'] as String, name: j['name'] as String? ?? '');
 
   final String id;
   final String name;
-
-  /// A CSS hex like "#6d8c5a", or "" — the office draws the room's door
-  /// frame and skirting in it (#398).
-  final String color;
-}
-
-/// One entry of GET /org/running: a task being worked on right now. In the
-/// office it is what lights a screen (#398).
-class Running {
-  Running({required this.agentId, required this.title, this.step});
-
-  factory Running.fromJson(Map<String, dynamic> j) =>
-      Running(agentId: j['agent_id'] as String? ?? '', title: j['title'] as String? ?? '', step: j['step'] as String?);
-
-  final String agentId;
-  final String title;
-
-  /// The kind of the last recorded step, not its content.
-  final String? step;
 }
 
 /// One open point of GET /inbox: an approval (spec/06) or an open point of
@@ -426,6 +466,16 @@ class ThreadEntry {
     this.mine,
     this.files = const [],
     this.proposal,
+    this.suggestions = const [],
+    this.browser = false,
+    this.login = '',
+    this.details = '',
+    this.detailsFor = '',
+    this.connect = '',
+    this.connectFor = '',
+    this.notices = const [],
+    this.messageId = '',
+    this.blocked = false,
   });
 
   /// A line of a conversation (#440) as the thread draws it: `text` is a
@@ -448,13 +498,24 @@ class ThreadEntry {
       speakerId: m.authorId ?? '',
       speakerSlug: slug,
       speakerHuman: m.authorKind == 'human',
+      messageId: m.id,
+      blocked: m.blocked,
       mine: meId.isNotEmpty && m.authorKind == 'human' && m.authorId == meId,
       files: m.files,
       proposal: m.proposal,
+      suggestions: m.suggestions,
+      browser: (m.meta['browser'] ?? '').isNotEmpty,
+      login: m.meta['login'] ?? '',
+      details: m.meta['details'] ?? '',
+      detailsFor: m.meta['details_for'] ?? '',
+      connect: m.meta['connect'] ?? '',
+      connectFor: m.meta['connect_for'] ?? '',
+      notices: noticesIn(m.meta),
     );
   }
 
   factory ThreadEntry.fromJson(Map<String, dynamic> j) => ThreadEntry(
+    messageId: j['message_id'] as String? ?? '',
     kind: j['kind'] as String? ?? '',
     id: j['id'] as String? ?? '',
     taskId: j['task_id'] as String?,
@@ -466,6 +527,14 @@ class ThreadEntry {
     said: j['said'] as String? ?? '',
     files: ChatAttachment.listOf(j['attachments']),
     proposal: ProposalCard.maybe(j['proposal']),
+    suggestions: [...?(j['suggestions'] as List?)?.whereType<String>()],
+    browser: j['browser'] as bool? ?? false,
+    login: j['login'] as String? ?? '',
+    details: j['details'] as String? ?? '',
+    detailsFor: j['details_for'] as String? ?? '',
+    connect: j['connect'] as String? ?? '',
+    connectFor: j['connect_for'] as String? ?? '',
+    notices: noticeRefs(j['notices']),
   );
 
   final String kind;
@@ -500,13 +569,58 @@ class ThreadEntry {
   /// (#622).
   final ProposalCard? proposal;
 
+  /// The short answers the agent offers beside its question (#903).
+  final List<String> suggestions;
+
+  /// The question asks for a person at the agent's browser (#959).
+  final bool browser;
+
+  /// The site the question asks a login for (#961), empty otherwise.
+  final String login;
+
+  /// What a page wants to know of the person (#962), "site/field,field", and
+  /// the seat of the only one who may say so.
+  final String details;
+  final String detailsFor;
+
+  /// The provider the question wants an account of the person at (#985), and
+  /// the seat of the only one who can connect it.
+  final String connect;
+  final String connectFor;
+
+  /// The agent wrote this because it noticed these (#986).
+  final List<NoticeRef> notices;
+
+  /// The message itself, which a report names (#1033): [id] is the task's in
+  /// an agent's thread. Empty on an instance from before.
+  final String messageId;
+
+  /// A person the reader has blocked wrote it, and it comes without its text.
+  final bool blocked;
+
   /// The person's side of the thread. In an agent's thread the author is the
   /// only thing that decides it: `chat:<mail>` for a message, `human:<mail>`
-  /// for a note.
-  bool get fromPerson => mine ?? (author.startsWith('chat:') || author.startsWith('human:'));
+  /// for a note, `manual:<mail>` for a task given by hand. Anything else — a
+  /// webhook, the schedule, a colleague — is work that came from elsewhere.
+  bool get fromPerson =>
+      mine ?? (author.startsWith('chat:') || author.startsWith('human:') || author.startsWith('manual:'));
 
   /// A question the agent is parked on — the one line a reply goes to.
   bool get isOpenQuestion => kind == 'question' && taskState == 'blocked' && taskId != null;
+
+  /// The questions of [entries] (oldest first) that still wait: of each task
+  /// the last one. A task may ask several times, and all its questions carry
+  /// its state; the earlier ones were answered (#903).
+  static Set<ThreadEntry> openQuestions(Iterable<ThreadEntry> entries) {
+    final last = {
+      for (final e in entries)
+        if (e.kind == 'question' && e.taskId != null) e.taskId!: e,
+    };
+    return {
+      for (final e in last.values)
+        if (e.isOpenQuestion) e,
+    };
+  }
 }
 
 /// One agent's thread as the list shows it (#378): how much the person has
@@ -538,17 +652,33 @@ final unreadTotal = ValueNotifier<int>(0);
 final threadsRead = ValueNotifier<int>(0);
 
 class Thread {
-  Thread({required this.entries, required this.pending});
+  Thread({required this.entries, required this.pending, this.tasks = const [], this.conversationId = ''});
 
   factory Thread.fromJson(Map<String, dynamic> j) => Thread(
     entries: [for (final e in (j['entries'] as List? ?? const [])) ThreadEntry.fromJson(e as Map<String, dynamic>)],
     pending: j['pending'] as bool? ?? false,
+    conversationId: j['conversation_id'] as String? ?? '',
+    tasks: [
+      for (final t in (j['tasks'] as List? ?? const []))
+        if (t is Map<String, dynamic>) AgentTask.fromJson(t),
+    ],
   );
 
   final List<ThreadEntry> entries;
 
+  /// The direct conversation behind an agent's thread, once there is one.
+  final String conversationId;
+
   /// A message is accepted and the triage has not decided yet.
   final bool pending;
+
+  /// The agent's tasks that are not finished. They are not among the
+  /// entries: those are what was said, and a run that has worked for an hour
+  /// has said nothing for an hour.
+  final List<AgentTask> tasks;
+
+  /// The task being worked on right now, if any.
+  AgentTask? get running => tasks.where((t) => t.state == 'in_progress').firstOrNull;
 }
 
 /// Somebody a conversation can have as a member (#440): a person (a seat)
@@ -634,6 +764,8 @@ class ConversationMessage {
     this.meta = const {},
     this.files = const [],
     this.proposal,
+    this.suggestions = const [],
+    this.blocked = false,
   });
 
   factory ConversationMessage.fromJson(Map<String, dynamic> j) => ConversationMessage(
@@ -657,7 +789,12 @@ class ConversationMessage {
     },
     files: ChatAttachment.listOf(j['attachments']),
     proposal: ProposalCard.maybe(j['proposal']),
+    suggestions: [...?(j['suggestions'] as List?)?.whereType<String>()],
+    blocked: j['blocked'] as bool? ?? false,
   );
+
+  /// A person the reader has blocked wrote it (#1033): [text] is empty.
+  final bool blocked;
 
   final String id;
   final String conversationId;
@@ -686,6 +823,9 @@ class ConversationMessage {
   /// On a config_proposal (#491): the drafted change as the reader may
   /// decide it.
   final ProposalCard? proposal;
+
+  /// The short answers the agent offers beside its question (#903).
+  final List<String> suggestions;
 }
 
 /// A file a chat message carries (#586): handed over by an agent, or
@@ -943,14 +1083,27 @@ class Attachment {
 /// One seat of the person's account (GET /auth/memberships, #417): an
 /// organisation they belong to, whether or not the app is paired there.
 class Membership {
-  Membership({required this.orgId, required this.orgName, required this.role});
+  Membership({
+    required this.orgId,
+    required this.orgName,
+    required this.role,
+    this.personal = false,
+    this.inspecting = false,
+  });
 
   factory Membership.fromJson(Map<String, dynamic> j) => Membership(
     orgId: j['org_id'] as String? ?? '',
     orgName: j['org_name'] as String? ?? '',
     role: j['role'] as String? ?? '',
+    personal: j['personal'] as bool? ?? false,
+    inspecting: j['inspecting'] as bool? ?? false,
   );
 
+  /// The person's own workspace (#948).
+  final bool personal;
+
+  /// Somebody else's workspace, looked into for an hour; on the web only.
+  final bool inspecting;
   final String orgId;
   final String orgName;
   final String role;
@@ -1052,4 +1205,387 @@ class ApplicationResult {
   final String id;
   final bool ok;
   final String error;
+}
+
+// --- The agent beside the conversation (#869) -------------------------------
+
+/// What a seat may do with one agent (FR-004): meta < view < work < own. The
+/// server decides and checks; these only say what to offer. Where the server
+/// does not say (an older instance), the organisation's role decides, as on
+/// the web (web/src/pages/agent/roles.ts).
+abstract final class AgentAccess {
+  static const _rank = {'meta': 1, 'view': 2, 'work': 3, 'own': 4};
+
+  /// The access reaches [need]. Unknown access counts as reaching.
+  static bool atLeast(String access, String need) => access.isEmpty || (_rank[access] ?? 0) >= _rank[need]!;
+
+  static bool _manages(String role) => role == 'org_admin' || role == 'agent_owner';
+
+  /// Change the agent: its configuration.
+  static bool canManage(String role, String access) => access.isNotEmpty ? access == 'own' : _manages(role);
+
+  /// Give it work: tasks, wake, answers.
+  static bool canWork(String role, String access) => access.isNotEmpty ? atLeast(access, 'work') : _manages(role);
+
+  /// Look into its workplace: whoever may change the agent, and the security
+  /// role with a look at it.
+  static bool canFiles(String role, String access) =>
+      canManage(role, access) || (role == 'security' && atLeast(access, 'view'));
+
+  /// Read the platform's own record of its work.
+  static bool canRecord(String role, String access) =>
+      canManage(role, access) || (const ['security', 'auditor', 'member'].contains(role) && atLeast(access, 'view'));
+
+  /// Decide which tools reach it. Its own private colleague is the person's
+  /// to equip; everybody else's is the administration's.
+  static bool canSecrets(String role, String access, String visibility) =>
+      role == 'org_admin' || role == 'security' || (access == 'own' && visibility == 'private');
+
+  /// Store the logins it signs in with (#961).
+  static bool canLogins(String role, String access) =>
+      canManage(role, access) || role == 'org_admin' || role == 'security';
+
+  static bool canKill(String role, String access) =>
+      canManage(role, access) || role == 'org_admin' || role == 'security';
+}
+
+/// GET /agents/{id}: one agent with what its profile sheet shows.
+class AgentDetail {
+  AgentDetail({
+    required this.id,
+    required this.slug,
+    required this.displayName,
+    this.jobTitle = '',
+    this.status = '',
+    this.departmentId,
+    this.ownerId,
+    this.killed = false,
+    this.hired = true,
+    this.model = '',
+    this.runtime = '',
+    this.access = '',
+    this.budgetUsd = 0,
+    this.budgetPeriod = 'lifetime',
+    this.budgetSpentUsd,
+    this.visibility = '',
+    this.wakeTrouble = false,
+  });
+
+  factory AgentDetail.fromJson(Map<String, dynamic> j) {
+    learnLook(j['slug'] as String? ?? '', j['look']);
+    return AgentDetail(
+      id: j['id'] as String? ?? '',
+      slug: j['slug'] as String? ?? '',
+      displayName: j['display_name'] as String? ?? '',
+      jobTitle: j['job_title'] as String? ?? '',
+      status: j['status'] as String? ?? '',
+      departmentId: j['department_id'] as String?,
+      ownerId: j['owner_id'] as String?,
+      killed: j['killed'] as bool? ?? false,
+      hired: j['hired_at'] != null,
+      model: j['model'] as String? ?? '',
+      runtime: j['runtime'] as String? ?? '',
+      access: j['access'] as String? ?? '',
+      budgetUsd: (j['budget_usd'] as num?)?.toDouble() ?? 0,
+      budgetPeriod: j['budget_period'] as String? ?? 'lifetime',
+      budgetSpentUsd: (j['budget_spent_usd'] as num?)?.toDouble(),
+      visibility: j['visibility'] as String? ?? '',
+      wakeTrouble: j['wake_trouble'] is Map,
+    );
+  }
+
+  final String id;
+  final String slug;
+  final String displayName;
+  final String jobTitle;
+  final String status;
+  final String? departmentId;
+
+  /// The person who answers for the agent; none once they left.
+  final String? ownerId;
+  final bool killed;
+
+  /// Without a first day the agent is a draft: it cannot be woken or stopped.
+  final bool hired;
+
+  /// The language model, empty for the runtime's default; and the engine.
+  final String model;
+  final String runtime;
+
+  /// What the reading seat may do with this agent; empty on an older server.
+  final String access;
+
+  /// The cap, what it is measured against (`lifetime` or `month`) and the
+  /// spend in that period — the last only with a cap.
+  final double budgetUsd;
+  final String budgetPeriod;
+  final double? budgetSpentUsd;
+
+  /// `private` for a colleague only its owner has.
+  final String visibility;
+
+  /// The agent tries to wake and cannot.
+  final bool wakeTrouble;
+}
+
+/// GET /agents/{id}/config: the files that configure the agent, as one
+/// version.
+class AgentConfig {
+  AgentConfig({required this.version, required this.files});
+
+  factory AgentConfig.fromJson(Map<String, dynamic> j) => AgentConfig(
+    version: (j['version'] as num?)?.toInt() ?? 0,
+    files: {
+      for (final e in (j['files'] as Map<String, dynamic>? ?? const {}).entries)
+        if (e.value is String) e.key: e.value as String,
+    },
+  );
+
+  final int version;
+  final Map<String, String> files;
+
+  String file(String name) => files[name] ?? '';
+}
+
+/// One target system as GET /agents/{id}/systems lists it.
+class AgentSystem {
+  AgentSystem({
+    required this.name,
+    required this.label,
+    required this.access,
+    this.suggested = false,
+    this.scopes = const [],
+    this.description = '',
+    this.enabled = true,
+    this.tools = const [],
+    this.doc = '',
+  });
+
+  factory AgentSystem.fromJson(Map<String, dynamic> j) => AgentSystem(
+    name: j['name'] as String? ?? '',
+    label: j['label'] as String? ?? '',
+    access: j['access'] as bool? ?? false,
+    suggested: j['suggested'] as bool? ?? false,
+    scopes: [
+      for (final s in (j['scopes'] as List? ?? const []))
+        if (s is String) s,
+    ],
+    description: j['description'] as String? ?? '',
+    enabled: j['enabled'] as bool? ?? true,
+    tools: [
+      for (final s in (j['tools'] as List? ?? const []))
+        if (s is String) s,
+    ],
+    doc: j['doc'] as String? ?? '',
+  );
+
+  final String name;
+  final String label;
+
+  /// Whether this agent reaches the system.
+  final bool access;
+
+  /// Whether its brief sounds as if it needed this one (#917).
+  final bool suggested;
+  final List<String> scopes;
+  final String description;
+
+  /// Whether the organisation has the system switched on.
+  final bool enabled;
+
+  /// The tools the access is narrowed to; empty is all of them.
+  final List<String> tools;
+
+  /// The system's part of the agent's prompt, as the agent reads it.
+  final String doc;
+}
+
+/// What an agent repeats on its own account (#957).
+class Routine {
+  Routine({
+    required this.id,
+    required this.title,
+    this.everySeconds = 0,
+    this.days = 1,
+    this.weekdays = const [],
+    this.monthDay = 0,
+    this.clock = '',
+    this.nextAt,
+    this.pending = false,
+    this.redacted = false,
+  });
+
+  factory Routine.fromJson(Map<String, dynamic> j) {
+    final parts = j['parts'] as Map<String, dynamic>? ?? const {};
+    return Routine(
+      id: j['id'] as String,
+      title: j['title'] as String? ?? '',
+      everySeconds: j['every_seconds'] as int? ?? 0,
+      days: parts['days'] as int? ?? 1,
+      weekdays: [for (final d in parts['weekdays'] as List? ?? const []) d as int],
+      monthDay: parts['month_day'] as int? ?? 0,
+      clock: parts['clock'] as String? ?? '',
+      nextAt: _time(j['next_at']),
+      pending: j['pending'] as bool? ?? false,
+      redacted: j['redacted'] as bool? ?? false,
+    );
+  }
+
+  final String id;
+  final String title;
+
+  /// A plain distance; otherwise [clock] on every [days]th day, on [weekdays]
+  /// (0 is Sunday) or on [monthDay].
+  final int everySeconds;
+  final int days;
+  final List<int> weekdays;
+  final int monthDay;
+  final String clock;
+  final DateTime? nextAt;
+
+  /// The last run is still open, so none starts beside it.
+  final bool pending;
+
+  /// From a conversation this person is not in: that it repeats, not what.
+  final bool redacted;
+}
+
+/// One entry of HEARTBEAT.md as GET /agents/{id}/heartbeats reports it.
+class Heartbeat {
+  Heartbeat({required this.name, this.everySeconds, this.dailyAt, this.nextRun, this.source = ''});
+
+  factory Heartbeat.fromJson(Map<String, dynamic> j) => Heartbeat(
+    name: j['name'] as String? ?? '',
+    everySeconds: (j['every_seconds'] as num?)?.toInt(),
+    dailyAt: j['daily_at'] as String?,
+    nextRun: _time(j['next_run']),
+    source: j['source'] as String? ?? '',
+  );
+
+  final String name;
+  final int? everySeconds;
+  final String? dailyAt;
+  final DateTime? nextRun;
+
+  /// `config` (HEARTBEAT.md) or `system` (set by the platform).
+  final String source;
+}
+
+/// One guard rail of GET /guardrails.
+class Guardrail {
+  Guardrail({required this.ruleType, required this.pattern, required this.enabled, this.scopeLevel = '', this.agentId});
+
+  factory Guardrail.fromJson(Map<String, dynamic> j) => Guardrail(
+    ruleType: j['rule_type'] as String? ?? '',
+    pattern: j['pattern'] as String? ?? '',
+    enabled: j['enabled'] as bool? ?? false,
+    scopeLevel: j['scope_level'] as String? ?? '',
+    agentId: j['agent_id'] as String?,
+  );
+
+  final String ruleType;
+  final String pattern;
+  final bool enabled;
+  final String scopeLevel;
+  final String? agentId;
+
+  /// Whether the rule holds for [agent]: an agent's own rule only for it.
+  bool appliesTo(String agent) => enabled && (scopeLevel != 'agent' || agentId == agent);
+}
+
+/// One task of an agent's backlog (GET /agents/{id}/backlog), and the short
+/// form the thread carries of the unfinished ones.
+class AgentTask {
+  AgentTask({
+    this.agentId = '',
+    required this.id,
+    required this.title,
+    required this.state,
+    this.origin = '',
+    this.updatedAt,
+    this.notBefore,
+    this.redacted = false,
+    this.body = '',
+    this.result = '',
+    this.error = '',
+    this.requestedBy,
+    this.requester,
+  });
+
+  factory AgentTask.fromJson(Map<String, dynamic> j) => AgentTask(
+    agentId: j['agent_id'] as String? ?? '',
+    id: j['id'] as String? ?? '',
+    title: j['title'] as String? ?? '',
+    state: j['state'] as String? ?? '',
+    origin: j['origin'] as String? ?? '',
+    updatedAt: _time(j['updated_at']),
+    notBefore: _time(j['not_before']),
+    redacted: j['redacted'] as bool? ?? false,
+    body: j['body'] as String? ?? '',
+    result: j['result'] as String? ?? '',
+    error: j['error'] as String? ?? '',
+    requestedBy: j['requested_by'] as String?,
+    requester: j['requester'] as String?,
+  );
+
+  /// The person who gave the task, and their name (#962).
+  final String? requestedBy;
+  final String? requester;
+
+  /// Put off: not started before (#956).
+  final DateTime? notBefore;
+  bool get later => state == 'open' && (notBefore?.isAfter(DateTime.now()) ?? false);
+
+  /// Whose task it is.
+  final String agentId;
+  final String id;
+  final String title;
+  final String state;
+
+  /// What was asked for, what came of it, and why it failed.
+  final String body;
+  final String result;
+  final String error;
+
+  /// Where the work came from (`chat:…`, `webhook:…`, `heartbeat:…`).
+  final String origin;
+  final DateTime? updatedAt;
+
+  /// Opened in a conversation the reader is not in: shown without its title.
+  final bool redacted;
+
+  bool get finished => state == 'done' || state == 'failed' || state == 'cancelled';
+}
+
+/// A task being worked on right now (GET /org/running): since when, and the
+/// kind of the last recorded step.
+class RunningTask {
+  RunningTask({required this.taskId, this.since, this.step = ''});
+
+  factory RunningTask.fromJson(Map<String, dynamic> j) =>
+      RunningTask(taskId: j['task_id'] as String? ?? '', since: _time(j['since']), step: j['step'] as String? ?? '');
+
+  final String taskId;
+  final DateTime? since;
+  final String step;
+}
+
+/// One event of an agent's recording (GET /agents/{id}/recording): what the
+/// steps of a conversation and the activity are read from.
+class RecordingEvent {
+  RecordingEvent({required this.id, required this.kind, this.taskId, this.payload = const {}, this.at});
+
+  factory RecordingEvent.fromJson(Map<String, dynamic> j) => RecordingEvent(
+    id: (j['id'] as num?)?.toInt() ?? 0,
+    kind: j['kind'] as String? ?? '',
+    taskId: j['task_id'] as String?,
+    payload: j['payload'] is Map<String, dynamic> ? j['payload'] as Map<String, dynamic> : const {},
+    at: _time(j['created_at']),
+  );
+
+  final DateTime? at;
+  final int id;
+  final String kind;
+  final String? taskId;
+  final Map<String, dynamic> payload;
 }

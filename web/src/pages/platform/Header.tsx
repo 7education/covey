@@ -12,7 +12,7 @@ export default function PlatformHeader() {
   return (
     <>
       <div className="flex items-baseline gap-3 mb-1">
-        <h1 className="text-[22px]">{t("platform.title")}</h1>
+        <h1 className="page-title">{t("platform.title")}</h1>
         <span className="muted">{t("platform.subtitle")}</span>
       </div>
       <nav className="subnav">
@@ -21,6 +21,12 @@ export default function PlatformHeader() {
         </NavLink>
         <NavLink to="/platform/accounts" className={({ isActive }) => (isActive ? "active" : "")}>
           {t("platform.tabAccounts")}
+        </NavLink>
+        <NavLink to="/platform/workspaces" className={({ isActive }) => (isActive ? "active" : "")}>
+          {t("personal.tab")}
+        </NavLink>
+        <NavLink to="/platform/reports" className={({ isActive }) => (isActive ? "active" : "")}>
+          {t("report.tab")}
         </NavLink>
         <NavLink to="/platform/settings" className={({ isActive }) => (isActive ? "active" : "")}>
           {t("platform.tabSettings")}

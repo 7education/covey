@@ -122,6 +122,9 @@ func (s *Server) melden(ctx context.Context, b chat.Report) {
 	}
 	if neu {
 		s.chatEreignis(b.OrgID, b.AgentID, b.ConversationID, "said", map[string]string{"task_id": b.TaskID.String()})
+		if !b.SaidInCall {
+			s.suggestNext(ctx, b.ConversationID, b.AgentID, strings.TrimPrefix(b.Origin, "chat:"))
+		}
 	}
 }
 
@@ -170,10 +173,23 @@ func (s *Server) frageZustellen(ctx context.Context, f chat.Question) {
 	default:
 		return
 	}
+	meta := map[string]string{"transition": strconv.FormatInt(f.TransitionID, 10)}
+	if f.Browser {
+		meta[chat.MetaBrowser] = "1"
+	}
+	if f.Login != "" {
+		meta[chat.MetaLogin] = f.Login
+	}
+	if f.Details != "" && f.For != nil {
+		meta[chat.MetaDetails], meta[chat.MetaDetailsFor] = f.Details, f.For.String()
+	}
+	if f.Connect != "" && f.For != nil {
+		meta[chat.MetaConnect], meta[chat.MetaConnectFor] = f.Connect, f.For.String()
+	}
 	_, neu, err := s.Chat.Post(ctx, chat.Message{
 		ID: chat.QuestionID(f.TransitionID), ConversationID: convID, AuthorKind: chat.MemberAgent, AuthorID: &f.AgentID,
 		Text: f.Text, Kind: chat.MessageQuestion, TaskID: &f.TaskID,
-		Meta: map[string]string{"transition": strconv.FormatInt(f.TransitionID, 10)},
+		Meta: chat.WithSuggestions(meta, f.Suggestions),
 	})
 	if err != nil {
 		s.Log.Warn("question: not delivered", "task", f.TaskID, "err", err)
@@ -181,6 +197,7 @@ func (s *Server) frageZustellen(ctx context.Context, f chat.Question) {
 	}
 	if neu {
 		s.chatEreignis(f.OrgID, f.AgentID, convID, "question", map[string]string{"task_id": f.TaskID.String()})
+		s.suggestNext(ctx, convID, f.AgentID, "")
 	}
 }
 

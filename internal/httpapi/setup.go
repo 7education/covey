@@ -230,7 +230,7 @@ func (s *Server) handleSetupPeople(w http.ResponseWriter, r *http.Request) {
 
 	name := strings.TrimSpace(in.DisplayName)
 	if name == "" {
-		name = agents.RollName(langFrom(r)).Name
+		name = s.rollName(r, "recruiting").Name
 	}
 	slug := strings.TrimSpace(in.Slug)
 	if slug == "" {
@@ -268,7 +268,7 @@ func (s *Server) handleSetupPeople(w http.ResponseWriter, r *http.Request) {
 	// Tier 2: personalise on top of the base. Best effort by design — the base
 	// bundle is a working agent, and a provider that does not answer must not
 	// cost the card.
-	if provider, perr := llm.Resolve(ctx, s.Secrets, s.Runtimes, p.OrgID); perr == nil && strings.TrimSpace(org.Description) != "" {
+	if provider, perr := s.resolveOrgLLM(ctx, p.OrgID); perr == nil && strings.TrimSpace(org.Description) != "" {
 		if files, ferr := personaliseFiles(ctx, provider, bundle.Files, org.Name, org.Description); ferr == nil {
 			bundle.Files = files
 		} else {
@@ -302,7 +302,7 @@ func (s *Server) handleSetupPeople(w http.ResponseWriter, r *http.Request) {
 
 	var firstTask *backlog.Task
 	if in.Onboard {
-		t, err := s.Backlog.Create(ctx, p.OrgID, created.ID,
+		t, err := s.Backlog.CreateBy(ctx, p.OrgID, created.ID, p.ID,
 			onboardingTitle(langFrom(r)), onboardingBody(langFrom(r), org.Name, org.Description), "setup", 5)
 		if err != nil {
 			s.Log.Warn("setup: first assignment not created", "err", err)

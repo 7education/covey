@@ -42,6 +42,7 @@ import (
 	"github.com/google/uuid"
 
 	"covey/internal/agents"
+	"covey/internal/configsource"
 	"covey/internal/daemon"
 	"covey/internal/guardrails"
 	"covey/internal/observability"
@@ -232,6 +233,21 @@ func (o *Orchestrator) hiring(ctx context.Context, agent agents.Agent, taskID uu
 		return fail("%s", "this agent has no access to the platform's own system "+
 			"(`- system: "+hiringSystem+" scope: "+strings.Join(def.Scopes, "` or `")+"` in ACCESS.md)")
 	}
+	if reason := o.selfStartedRefuses(ctx, agent, taskID, def.Subject, ""); reason != "" {
+		return fail("%s", reason)
+	}
+	// What a repository describes (#915) no agent changes either. Before the
+	// guard rails: nobody should be asked to approve what is refused anyway.
+	switch op {
+	case "create_agent", "set_agent_config", "enable_target", "add_egress_host":
+		src, err := configsource.Get(ctx, o.Pool, agent.OrgID)
+		if err != nil {
+			return fail("it cannot be checked where the configuration comes from — nothing was changed")
+		}
+		if src.ClosedTo(uuid.Nil, false) {
+			return fail("%s. Write down what you would have changed as the result of this task, so that a person can put it into the repository", src.Reason())
+		}
+	}
 	// Through the guard-rails, like create_task: what comes out of these actions
 	// is a colleague or an assessment of one, and that has to be governable
 	// centrally rather than in a prompt.
@@ -367,7 +383,7 @@ func (o *Orchestrator) hiringTargets(ctx context.Context, agent agents.Agent) ma
 		}
 	}
 	provisioning, _ := o.AccessProvisioningEnabled(ctx, agent.OrgID)
-	plugins, err := o.Targets.List(ctx, agent.OrgID)
+	plugins, err := o.Targets.ListForAgents(ctx, agent.OrgID)
 	if err == nil {
 		for _, p := range plugins {
 			t := hiringTarget{
@@ -568,7 +584,7 @@ func (o *Orchestrator) hiringSetConfig(ctx context.Context, agent agents.Agent, 
 		if current, err := o.Registry.CurrentConfig(ctx, target.ID); err == nil {
 			before = current.Files["ACCESS.md"]
 		}
-		if added := accessAdded(agents.ParseAccess(before), agents.ParseAccess(files["ACCESS.md"])); len(added) > 0 {
+		if added := accessAdded(agents.EffectiveAccess(before), agents.EffectiveAccess(files["ACCESS.md"])); len(added) > 0 {
 			return fail("%s is already working, and this would give it more access (%s) — a hired colleague's access grows only with a human's yes; propose it with propose_agent_config",
 				target.Slug, strings.Join(added, ", "))
 		}

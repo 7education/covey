@@ -29,14 +29,19 @@ import (
 	"covey/internal/backlog"
 	"covey/internal/buildinfo"
 	"covey/internal/chat"
+	"covey/internal/connect"
 	"covey/internal/daemon"
+	"covey/internal/details"
 	"covey/internal/egress"
 	"covey/internal/engines"
 	"covey/internal/githubapp"
 	"covey/internal/guardrails"
 	"covey/internal/homestore"
 	"covey/internal/identity"
+	"covey/internal/llm"
+	"covey/internal/mailbox"
 	"covey/internal/memory"
+	"covey/internal/notice"
 	"covey/internal/notify"
 	"covey/internal/observability"
 	"covey/internal/org"
@@ -48,7 +53,9 @@ import (
 	"covey/internal/skills"
 	targetstore "covey/internal/target/store"
 	"covey/internal/voice"
+	"covey/internal/wallet"
 	"covey/internal/workplaces"
+	"covey/internal/workspace"
 	"github.com/benjaminLedel/covey-plugin-sdk/target"
 )
 
@@ -67,6 +74,22 @@ type Options struct {
 	Obs      *observability.Store
 	Rails    *guardrails.Store
 	Secrets  secrets.Store
+	// Details of the people tasks are for (#962); nil hands out none.
+	Details *details.Store
+	// Connect holds the accounts people share with agents (#985); nil: none.
+	Connect *connect.Store
+	// Wallets hold what agents may spend (#983); nil: nothing is bought.
+	Wallets *wallet.Store
+	// Mailboxes are the agents' mail addresses (#984); nil: none has one.
+	Mailboxes *mailbox.Store
+	// MailEvery paces the look into them. 0 → the defaults in mailbox.go.
+	MailEvery time.Duration
+	// Notices is what agents look at by themselves (#986); nil: nothing.
+	Notices *notice.Store
+	// NoticeEvery paces the looks. 0 → the defaults in notices.go.
+	NoticeEvery time.Duration
+	// OrgLLM replaces the model access of the control plane in tests.
+	OrgLLM func(context.Context, uuid.UUID) (llm.Provider, error)
 	// GitHubApp mints installation tokens for organisations connected through
 	// a GitHub App (shared or their own). nil = token-only, as before.
 	GitHubApp *githubapp.Service
@@ -130,6 +153,9 @@ type Options struct {
 	// state has stood still (see standstillNote). 0 → default
 	// (defaultStandstillAfter); negative = never.
 	StandstillAfter time.Duration
+	// ServicesGrace is how long covey/start_services waits before it answers
+	// that the services are still coming up. 0 = servicesGrace.
+	ServicesGrace time.Duration
 	// Notify records what a person should be told about (#169). nil = the
 	// platform keeps its news to itself, which is what every installation did
 	// before this existed and what a test stack does.
@@ -143,11 +169,18 @@ type Options struct {
 	// Empty → daemon.DefaultAllowedTools. The list decides not only what a run
 	// may use but what exists for it at all — see daemon.DefaultAllowedTools.
 	RuntimeTools []string
+	// EgressBase are the hosts every sandbox reaches whatever its organisation
+	// allows: COVEY_EGRESS_ALLOW, or egress.MatchAll where the rules are not
+	// enforced. Read to know whether an agent's browser reaches a search page.
+	EgressBase []string
 	// Chat and Org carry covey/message (#537): the agent writes to a person
 	// of its organisation, into their direct conversation. nil = the action
 	// answers that it is not available on this instance.
 	Chat *chat.Store
 	Org  *org.Store
+	// Workspaces are the personal workspaces (#948): their agents reach the
+	// model through the control plane's gateway. nil = there are none.
+	Workspaces *workspace.Store
 	// Platform are the target systems whose actions run here instead of in
 	// the sandbox, by name (#710: teamsapp). Empty = none on this instance.
 	Platform map[string]PlatformSystem
@@ -175,7 +208,15 @@ type Upstream interface {
 type Orchestrator struct {
 	Options
 
+	// webTool: RuntimeTools is the default, so that a run with a browser may
+	// lose the runtime's web tools (webTools). A list the operator wrote stays
+	// as it is.
+	webTool bool
+
 	mu sync.Mutex
+	// decided are approvals decided while the task that asked was still running
+	// (#989).
+	decided map[uuid.UUID]earlyDecision
 	// laufend counts what the orchestrator started of its own concurrency: the
 	// sessions of the agents and his endless loops. Without them "cancelled"
 	// only means that the signal is set — and whoever tidies up afterwards
@@ -248,6 +289,9 @@ type Orchestrator struct {
 	// centrally and briefly cached, because the provider's endpoint has a rate
 	// limit of its own (usage.go).
 	usage *usageCache
+
+	// browsers are the live views of the agents' browsers (livebrowser.go).
+	browsers *browserDesk
 }
 
 func New(opts Options) *Orchestrator {
@@ -282,7 +326,8 @@ func New(opts Options) *Orchestrator {
 		// this time.
 		opts.StaleAfter = 5 * time.Minute
 	}
-	if len(opts.RuntimeTools) == 0 {
+	defaultTools := len(opts.RuntimeTools) == 0
+	if defaultTools {
 		opts.RuntimeTools = daemon.DefaultAllowedTools
 	}
 	if opts.Log == nil {
@@ -290,7 +335,9 @@ func New(opts Options) *Orchestrator {
 	}
 	return &Orchestrator{
 		Options:      opts,
+		webTool:      defaultTools,
 		usage:        newUsageCache(),
+		browsers:     newBrowserDesk(),
 		sessions:     map[uuid.UUID]*session{},
 		waiting:      map[uuid.UUID]chan DaemonLink{},
 		dying:        map[uuid.UUID]chan string{},
@@ -304,6 +351,9 @@ func New(opts Options) *Orchestrator {
 // warmIdleTTL: after this much idle time a parked warm sandbox is torn down
 // after all, so it does not hold resources indefinitely.
 const warmIdleTTL = 30 * time.Minute
+
+// warmLooks is how often the parked sandboxes are gone through.
+var warmLooks = 15 * time.Second
 
 // warmSyncEvery bounds how often a parked warm home is written into the store.
 // Without a bound an agent on a two-minute heartbeat would pay for a full scan
@@ -323,14 +373,20 @@ const wikiIndexLimit = 150
 // While idle, a goroutine drains the daemon's heartbeats (otherwise the WS
 // would be considered dead). The next wake cancels the drain and takes over.
 type warmSession struct {
-	link         DaemonLink
-	sandbox      Sandbox
-	lastUsed     time.Time
+	link     DaemonLink
+	sandbox  Sandbox
+	lastUsed time.Time
+	warmOptions
 	cancel       context.CancelFunc // stops the drain
 	done         chan struct{}      // closed once the drain has finished
 	dead         atomic.Bool        // link died while idle
 	teardownOnce sync.Once
 	log          *slog.Logger
+}
+
+type warmOptions struct {
+	forBrowser bool // Kept only for a person at the agent's browser (#954).
+	viaGateway bool // The model endpoint is fixed at sandbox start.
 }
 
 func (ws *warmSession) teardown() {
@@ -435,6 +491,7 @@ type session struct {
 	// from the API puts into cooldown.
 	credRuntime uuid.UUID
 	credOrd     int
+	route       workspace.Route
 	// Where this run is happening: the host the sandbox stands on, and the
 	// name it carried at that moment. Held here and not only written into the
 	// recording, because the question "where is this agent working right now"
@@ -461,6 +518,8 @@ type session struct {
 	// run worked against were often brought up in a waking phase that is no
 	// longer on screen. Each job records them again from here.
 	services []sandbox.ServiceRun
+	// What is still coming up beside it, asked for during a run (#603).
+	provision *provision
 }
 
 // Run starts the dispatch loop: cheap, permanent, no LLM (spec/03).
@@ -495,6 +554,8 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	o.nebenlaeufig(func() { o.boardJanitorLoop(ctx) })
 	o.nebenlaeufig(func() { o.homeJanitorLoop(ctx) })
 	o.nebenlaeufig(func() { o.credentialLoop(ctx) })
+	o.nebenlaeufig(func() { o.mailLoop(ctx) })
+	o.nebenlaeufig(func() { o.noticeLoop(ctx) })
 	ticker := time.NewTicker(o.TickInterval)
 	defer ticker.Stop()
 	o.tick(ctx)
@@ -544,8 +605,10 @@ func (o *Orchestrator) listenOnce(ctx context.Context) error {
 func (o *Orchestrator) tick(ctx context.Context) {
 	o.resumeBudgetPaused(ctx)
 	o.fireHeartbeats(ctx)
+	o.fireRoutines(ctx)
 	rows, err := o.Pool.Query(ctx, `SELECT DISTINCT a.id FROM agents a
 		JOIN backlog_tasks t ON t.agent_id=a.id AND t.state='open'
+			AND (t.not_before IS NULL OR t.not_before <= now())
 		JOIN organizations org ON org.id=a.org_id
 		WHERE NOT a.killed AND NOT org.fleet_killed AND a.hired_at IS NOT NULL`)
 	if err != nil {
@@ -962,7 +1025,7 @@ func (o *Orchestrator) heartbeatCheck(ctx context.Context, agentID, orgID uuid.U
 	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	// The URL is the organisation's; the request is the control plane's (#692).
-	cctx, err = orgURLContext(cctx, cred.BaseURL)
+	cctx, err = o.orgURLContext(cctx, orgID, cred.BaseURL)
 	if err != nil {
 		o.Log.Warn("nur-wenn: check failed — firing anyway", "system", system, "kind", kind, "err", err)
 		return true, ""
@@ -1253,8 +1316,13 @@ func (o *Orchestrator) AttachDaemon(agentID uuid.UUID, link DaemonLink) error {
 	if ch == nil {
 		return fmt.Errorf("no session is waiting for agent %s", agentID)
 	}
+	tap := newBrowserTap(link)
+	tap.kept = func(ctx context.Context, link DaemonLink, msg daemon.Message) {
+		o.sessionMessage(ctx, link, agentID, msg)
+	}
 	select {
-	case ch <- link:
+	case ch <- tap:
+		o.browsers.attach(agentID, tap)
 		return nil
 	default:
 		return fmt.Errorf("agent %s already has a connection", agentID)
@@ -1291,8 +1359,14 @@ func (o *Orchestrator) runAgent(ctx context.Context, agentID uuid.UUID, s *sessi
 		return err
 	}
 	hasOpen, err := o.Backlog.HasOpen(ctx, agentID)
-	if err != nil || !hasOpen {
+	if err != nil {
 		return err
+	}
+	// Somebody wants to use the agent's browser: then the sandbox comes up
+	// without work, and without a model.
+	opening := o.browsers.opening(agentID)
+	if !hasOpen && !opening {
+		return nil
 	}
 
 	// The LLM credential is chosen BEFORE the sandbox: is the agent's pool value
@@ -1301,7 +1375,16 @@ func (o *Orchestrator) runAgent(ctx context.Context, agentID uuid.UUID, s *sessi
 	// limit thereby becomes a delay and not a failed task — the work stays in
 	// the backlog and is picked up when the value is free again.
 	cred, credErr := o.llmCredentialFor(ctx, agent)
-	if errors.Is(credErr, runtimes.ErrExhausted) {
+	// Without one the tasks go on waiting; the browser does not have to.
+	if errors.Is(credErr, runtimes.ErrExhausted) && !opening {
+		// A workspace may wait for weeks, and says so itself (/me/workspace):
+		// a line in the log now and then, and no entry per attempt.
+		if personal, _ := o.Workspaces.Of(ctx, agent.OrgID); personal {
+			if o.noteMissingCredential(agent.ID) {
+				o.Log.Info("wake postponed — the workspace's model allowance is not open", "agent", agent.ID)
+			}
+			return nil
+		}
 		payload := map[string]any{"system": "anthropic", "granted": false, "reason": "pool exhausted"}
 		var pe *runtimes.Exhausted
 		if errors.As(credErr, &pe) {
@@ -1330,7 +1413,7 @@ func (o *Orchestrator) runAgent(ctx context.Context, agentID uuid.UUID, s *sessi
 	// and the runtime inside reported "Not logged in · run /login" — a sentence
 	// that sends whoever deposited their token an hour ago looking in exactly
 	// the wrong place. The reason is HERE, so it is said here.
-	if credErr != nil && engineNeedsCredential(agent.Runtime) {
+	if credErr != nil && engineNeedsCredential(agent.Runtime) && !opening {
 		if o.noteMissingCredential(agent.ID) {
 			// The error is NAMED, not printed — the same decision as in the
 			// branch above, and for the same reason: nothing that arrives here
@@ -1347,13 +1430,14 @@ func (o *Orchestrator) runAgent(ctx context.Context, agentID uuid.UUID, s *sessi
 		}
 		return nil
 	}
-	s.credRuntime, s.credOrd = cred.RuntimeID, cred.Ord
+	s.credRuntime, s.credOrd, s.route = cred.RuntimeID, cred.Ord, cred.route
 
 	o.setStatus(ctx, agent, nil, agents.StatusTriggered)
 
 	// Wake: take over a warm sandbox, otherwise start cold and wait for ready.
-	link, sandbox, err := o.acquireSandbox(ctx, agent)
+	link, sandbox, err := o.acquireSandbox(ctx, agent, s.route.ViaGateway())
 	if err != nil {
+		o.browsers.openFailed(agent.ID)
 		o.setStatus(ctx, agent, nil, agents.StatusSleeping)
 		// Into the recording, not only into the log: a wake that fails is the
 		// most common thing an operator has to explain, and the reason lives in
@@ -1420,6 +1504,9 @@ func (o *Orchestrator) runAgent(ctx context.Context, agentID uuid.UUID, s *sessi
 		}
 	}
 	s.link = link
+	// Decided once the work is done: a sandbox that goes to sleep is told so
+	// before, and then has no browser any more.
+	linger := false
 	defer func() {
 		final := agents.StatusSleeping
 		if s.killed {
@@ -1427,8 +1514,8 @@ func (o *Orchestrator) runAgent(ctx context.Context, agentID uuid.UUID, s *sessi
 		}
 		// Warm and cleanly asleep: keep sandbox + link alive (drained while
 		// idle). Otherwise — or on kill/abort — tear the compute down.
-		if agent.WarmSandbox && !s.killed && ctx.Err() == nil {
-			ws := o.parkWarm(agent.ID, link, sandbox)
+		if (agent.WarmSandbox || linger) && !s.killed && ctx.Err() == nil {
+			ws := o.parkWarm(agent.ID, link, sandbox, warmOptions{forBrowser: !agent.WarmSandbox, viaGateway: s.route.ViaGateway()})
 			// The job is done, the home is what it produced — and for a warm
 			// agent nothing else is going to carry it into the store for the
 			// next half hour. Off the sleep path: the agent counts as asleep
@@ -1477,11 +1564,16 @@ func (o *Orchestrator) runAgent(ctx context.Context, agentID uuid.UUID, s *sessi
 			_ = o.sendMsg(ctx, link, daemon.TypeKill, map[string]string{})
 			return nil
 		}
-		task, err := o.Backlog.ClaimNext(ctx, agentID)
+		task, err := backlog.Task{}, error(backlog.ErrNotFound)
+		if credErr == nil || !opening {
+			task, err = o.Backlog.ClaimNext(ctx, agentID)
+		}
 		if errors.Is(err, backlog.ErrNotFound) {
 			// Warm: NO sleep — otherwise coveyd would clear away dev servers and
 			// browsers and exit. The daemon keeps idling in its receive loop.
-			if !agent.WarmSandbox {
+			o.awaitHand(ctx, agent.ID)
+			linger = o.browsers.linger(agent.ID)
+			if !agent.WarmSandbox && !linger {
 				_ = o.sendMsg(ctx, link, daemon.TypeSleep, map[string]string{})
 			}
 			return nil
@@ -1533,7 +1625,7 @@ func (o *Orchestrator) recordServicesRefused(ctx context.Context, agent agents.A
 }
 
 // wake starts the sandbox and waits for the daemon's ready message.
-func (o *Orchestrator) wake(ctx context.Context, agent agents.Agent) (DaemonLink, Sandbox, error) {
+func (o *Orchestrator) wake(ctx context.Context, agent agents.Agent, viaGateway bool) (DaemonLink, Sandbox, error) {
 	// The token has to outlive the start it is minted for. The TTL alone
 	// covers a daemon that dials within minutes; the start bound is added for
 	// the one that dials after a multi-gigabyte pull (#164).
@@ -1579,7 +1671,19 @@ func (o *Orchestrator) wake(ctx context.Context, agent agents.Agent) (DaemonLink
 	// allowlist there means "no restriction"), the connection variables after
 	// it. That order is the point: the three below are assigned last and can
 	// therefore never be shadowed by a pass-through of the same name.
-	env := pluginEnv()
+	//
+	// The seat's own variables (#858) go in BEFORE both, for the same reason
+	// one step further out: what an administrator typed must never replace
+	// what the platform sets. runtimes.ValidateEnv already refuses the COVEY_
+	// namespace when the variable is entered; the order makes that hold for a
+	// row that got there another way.
+	env := o.seatEnv(ctx, agent)
+	for k, v := range pluginEnv() {
+		env[k] = v
+	}
+	if viaGateway {
+		env[workspace.EngineURLEnv] = gatewayURL(o.PublicWSURL)
+	}
 	env["COVEY_WS_URL"] = o.PublicWSURL
 	env["COVEY_DAEMON_TOKEN"] = tok.Value
 	env["COVEY_AGENT_ID"] = agent.ID.String()
@@ -1615,6 +1719,7 @@ func (o *Orchestrator) wake(ctx context.Context, agent agents.Agent) (DaemonLink
 		EgressToken:       egressToken,
 		Env:               env,
 		Services:          agent.Services,
+		Browser:           o.hasBrowser(ctx, agent),
 	})
 	if err != nil {
 		return nil, nil, err
@@ -1654,16 +1759,45 @@ func (o *Orchestrator) wake(ctx context.Context, agent agents.Agent) (DaemonLink
 	}
 }
 
-// acquireSandbox takes over a parked sandbox for warm-enabled agents (no cold
-// start), otherwise it brings up a fresh one (wake).
-func (o *Orchestrator) acquireSandbox(ctx context.Context, agent agents.Agent) (DaemonLink, Sandbox, error) {
-	if agent.WarmSandbox {
-		if ws := o.takeWarm(agent.ID); ws != nil {
-			o.Log.Info("took over warm sandbox", "agent", agent.ID)
-			return ws.link, ws.sandbox, nil
-		}
+// seatEnv is the sandbox environment configured on the agent's seat — always a
+// fresh map, empty when the agent has no seat or the seat has none.
+//
+// A seat that cannot be read costs the agent its configured environment and
+// not its wake: the variables are configuration, and the log line names the
+// reason. A row that would not pass the validation today is dropped WHOLE
+// rather than filtered — half an environment is the state nobody can reason
+// about.
+func (o *Orchestrator) seatEnv(ctx context.Context, agent agents.Agent) map[string]string {
+	out := map[string]string{}
+	if o.Runtimes == nil || agent.RuntimeID == nil {
+		return out
 	}
-	link, sandbox, err := o.wake(ctx, agent)
+	seat, err := o.Runtimes.Get(ctx, agent.OrgID, *agent.RuntimeID)
+	if err != nil {
+		o.Log.Warn("seat environment not read — the sandbox starts without it",
+			"agent", agent.ID, "runtime", *agent.RuntimeID, "err", err)
+		return out
+	}
+	if err := runtimes.ValidateEnv(seat.Env); err != nil {
+		o.Log.Warn("seat environment refused — the sandbox starts without it",
+			"agent", agent.ID, "runtime", seat.ID, "err", err)
+		return out
+	}
+	for k, v := range seat.Env {
+		out[k] = v
+	}
+	return out
+}
+
+// acquireSandbox takes over a parked sandbox (no cold start) — a warm agent's,
+// or one that stayed for a person at its browser —, otherwise it brings up a
+// fresh one (wake).
+func (o *Orchestrator) acquireSandbox(ctx context.Context, agent agents.Agent, viaGateway bool) (DaemonLink, Sandbox, error) {
+	if ws := o.takeWarmForRun(ctx, agent.ID, viaGateway); ws != nil {
+		o.Log.Info("took over warm sandbox", "agent", agent.ID)
+		return ws.link, ws.sandbox, nil
+	}
+	link, sandbox, err := o.wake(ctx, agent, viaGateway)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1675,16 +1809,32 @@ func (o *Orchestrator) acquireSandbox(ctx context.Context, agent agents.Agent) (
 	return link, sandbox, nil
 }
 
+// A sandbox inherits its model endpoint at startup. After a change between
+// direct and gateway access, reusing it would send the next token to the
+// previous endpoint.
+func (o *Orchestrator) takeWarmForRun(ctx context.Context, agentID uuid.UUID, viaGateway bool) *warmSession {
+	ws := o.takeWarm(agentID)
+	if ws == nil || ws.viaGateway == viaGateway {
+		return ws
+	}
+	_ = o.sendMsg(ctx, ws.link, daemon.TypeSleep, map[string]string{})
+	ws.teardown()
+	return nil
+}
+
 // parkWarm keeps link + sandbox open after falling asleep and drains the
 // daemon heartbeats in the background until the next wake takes over or the
 // reaper clears it away. If the link dies while idle, the sandbox is torn down
 // immediately.
-func (o *Orchestrator) parkWarm(agentID uuid.UUID, link DaemonLink, sandbox Sandbox) *warmSession {
+func (o *Orchestrator) parkWarm(agentID uuid.UUID, link DaemonLink, sandbox Sandbox, opts warmOptions) *warmSession {
+	if _, ok := link.(*warmLink); !ok {
+		link = newWarmLink(link)
+	}
 	// The drain lives as long as the sandbox is parked — longer than the run
 	// that hands it over. It is terminated by the reaper (idle TTL), by the next
 	// wake, or on shutdown by teardownAllWarm.
 	drainCtx, cancel := context.WithCancel(context.Background())
-	ws := &warmSession{link: link, sandbox: sandbox, lastUsed: time.Now(), cancel: cancel, done: make(chan struct{}), log: o.Log}
+	ws := &warmSession{link: link, sandbox: sandbox, lastUsed: time.Now(), warmOptions: opts, cancel: cancel, done: make(chan struct{}), log: o.Log}
 	o.mu.Lock()
 	// Make way for a possibly still-registered predecessor session of the same agent.
 	if old := o.warm[agentID]; old != nil {
@@ -1809,6 +1959,13 @@ func (o *Orchestrator) takeWarm(agentID uuid.UUID) *warmSession {
 	return ws
 }
 
+// Unpark ends an agent's idle warm sandbox, cleanly: where it works or what it
+// is given there has changed (#885), and the next task starts it anew. A run
+// that is going on finishes where it is.
+func (o *Orchestrator) Unpark(agentID uuid.UUID) {
+	o.nebenlaeufig(func() { o.evictWarm(o.base(), agentID, false) })
+}
+
 // evictWarm tears a parked warm sandbox down immediately (kill/disable).
 // kill=true sends TypeKill beforehand (immediate end), otherwise TypeSleep
 // (clean). No-op if the agent has no parked session.
@@ -1867,7 +2024,7 @@ func (o *Orchestrator) sweepBoards(ctx context.Context) {
 
 // warmReaperLoop tears down parked warm sandboxes that have been idle too long.
 func (o *Orchestrator) warmReaperLoop(ctx context.Context) {
-	t := time.NewTicker(time.Minute)
+	t := time.NewTicker(warmLooks)
 	defer t.Stop()
 	for {
 		select {
@@ -1944,7 +2101,7 @@ func (o *Orchestrator) reapIdleWarm(ctx context.Context) {
 	o.mu.Lock()
 	var expired []*warmSession
 	for id, ws := range o.warm {
-		if ws.lastUsed.Before(cutoff) {
+		if ws.forBrowser && o.browsers.left(id) || !ws.forBrowser && ws.lastUsed.Before(cutoff) {
 			expired = append(expired, ws)
 			delete(o.warm, id)
 		}
@@ -1960,7 +2117,7 @@ func (o *Orchestrator) reapIdleWarm(ctx context.Context) {
 		// then tear the compute down.
 		_ = o.sendMsg(ctx, ws.link, daemon.TypeSleep, map[string]string{})
 		ws.teardown()
-		o.Log.Info("tore down warm sandbox after idle", "ttl", warmIdleTTL)
+		o.Log.Info("tore down warm sandbox after idle", "for_browser", ws.forBrowser)
 	}
 }
 
@@ -1983,6 +2140,11 @@ func (o *Orchestrator) sendMsg(ctx context.Context, link DaemonLink, msgType str
 // list here. That list was the reason a second provider could not be added
 // without touching the orchestrator (spec/18).
 func (o *Orchestrator) llmCredentialFor(ctx context.Context, agent agents.Agent) (llmCredential, error) {
+	if personal, err := o.Workspaces.Of(ctx, agent.OrgID); err != nil {
+		return llmCredential{}, err
+	} else if personal {
+		return o.workspaceCredential(ctx, agent)
+	}
 	if o.Runtimes == nil || agent.RuntimeID == nil {
 		return llmCredential{}, errNoRuntime
 	}
@@ -1999,6 +2161,7 @@ func (o *Orchestrator) llmCredentialFor(ctx context.Context, agent agents.Agent)
 	}
 	// TrimSpace catches copy-and-paste whitespace/newlines.
 	return llmCredential{Token: strings.TrimSpace(p.Value), EnvVar: p.EnvVar, Path: p.Path,
+		BaseURL: p.BaseURL, Models: p.Models,
 		RuntimeID: p.RuntimeID, Ord: p.Ord, Label: p.Label}, nil
 }
 
@@ -2187,10 +2350,17 @@ func (o *Orchestrator) noteCredentialRejection(ctx context.Context, agent agents
 // attributable and a rejection assignable to exactly one value.
 type llmCredential struct {
 	Token string
+	// The workspace route selected with this credential, zero in an organisation.
+	route workspace.Route
 	// Exactly one of these, from the engine's declaration: the value arrives as
 	// an environment variable, or as a file at this path in the agent home.
 	EnvVar string
 	Path   string
+	// The seat's endpoint and the model ids served there, for an engine that
+	// can be pointed at another instance (#859). Part of the credential on
+	// purpose: the token is valid at this address and nowhere else.
+	BaseURL string
+	Models  []string
 	// Where it came from, so consumption is attributable and a rejection lands
 	// on exactly one credential.
 	RuntimeID uuid.UUID
@@ -2204,6 +2374,7 @@ func (o *Orchestrator) pushAnthropicKey(ctx context.Context, agent agents.Agent,
 	_ = o.sendMsg(ctx, link, daemon.TypeInjectCredentials, daemon.InjectCredentials{
 		System: "anthropic", Granted: true, Token: cred.Token,
 		EnvVar: cred.EnvVar, Path: cred.Path,
+		BaseURL: cred.BaseURL, Models: cred.Models,
 		TTLSecs: int(o.DaemonTokenTTL.Seconds()),
 	})
 	_ = o.Obs.Record(ctx, agent.OrgID, agent.ID, nil, observability.KindCredential,
@@ -2512,6 +2683,13 @@ func (o *Orchestrator) processTask(ctx context.Context, agent agents.Agent, link
 			}
 		}
 	}
+	tools := o.RuntimeTools
+	if grantedSystems[agents.BrowserSystem] {
+		doc := ""
+		if tools, doc = o.webTools(ctx, agent); doc != "" {
+			compiled += "\n\n" + doc
+		}
+	}
 	// Hiring only for whoever has the access for it: `- system: covey scope:
 	// agents:write` in ACCESS.md. The same check the actions themselves run, and
 	// that is the point — otherwise an agent would read in its prompt that it can
@@ -2629,6 +2807,19 @@ func (o *Orchestrator) processTask(ctx context.Context, agent agents.Agent, link
 			compiled += "\n\n" + tone
 		}
 	}
+	if section := o.mailSection(ctx, agent); section != "" {
+		compiled += "\n\n" + section
+	}
+	if section := o.walletSection(ctx, agent); section != "" {
+		compiled += "\n\n" + section
+	}
+	if section, tools := o.personSection(ctx, agent, task); section != "" {
+		compiled += "\n\n" + section
+		actionTools = append(actionTools, tools...)
+	}
+	if section := selfStartedSection(task); section != "" {
+		compiled += "\n\n" + section
+	}
 	if audience != "" {
 		compiled += "\n\n" + audience
 	}
@@ -2638,11 +2829,12 @@ func (o *Orchestrator) processTask(ctx context.Context, agent agents.Agent, link
 		maxTurns = agents.DefaultMaxTurns
 	}
 	if err := o.sendMsg(ctx, link, daemon.TypeInjectConfig, daemon.InjectConfig{
+		AgentSlug:    agent.Slug,
 		SystemPrompt: compiled,
 		Runtime:      agent.Runtime,
 		Model:        agent.Model,
 		Effort:       agent.Effort,
-		AllowedTools: o.RuntimeTools,
+		AllowedTools: tools,
 		MaxTurns:     maxTurns,
 		ActionTools:  actionTools,
 	}); err != nil {
@@ -2769,7 +2961,8 @@ func (o *Orchestrator) handleDaemonMessage(ctx context.Context, agent agents.Age
 			// The hard signal: the target system refused the credential
 			// itself. Marked on the secret before the event is filed under
 			// the action, where it would read as a permission problem.
-			o.noteTargetRejection(ctx, agent, payload)
+			o.noteTargetRejection(ctx, agent, taskID, payload)
+			o.browserActed(agent, payload)
 		}
 		_ = o.Obs.Record(ctx, agent.OrgID, agent.ID, &taskID, kind, payload)
 		o.events.Publish(Event{Type: "recording", AgentID: agent.ID.String(), OrgID: agent.OrgID,
@@ -2784,7 +2977,12 @@ func (o *Orchestrator) handleDaemonMessage(ctx context.Context, agent agents.Age
 		// Booked against the pool value this waking phase runs on — without that
 		// attribution no limit per value is measurable and no utilisation
 		// showable (spec/04).
-		_ = o.Obs.AddCost(ctx, agent.ID, &taskID, c.USD, observability.Tokens{
+		usd, err := o.Workspaces.RunCost(ctx, agent.OrgID, agent.ID, s.route, workspace.Usage{Model: c.Model, USD: c.USD,
+			Input: c.InputTokens, Output: c.OutputTokens, CacheRead: c.CacheReadTokens, CacheCreation: c.CacheCreationTokens})
+		if err != nil {
+			o.Log.Error("a run of a workspace could not be booked", "agent", agent.ID, "err", err)
+		}
+		_ = o.Obs.AddCost(ctx, agent.ID, &taskID, usd, observability.Tokens{
 			Input: c.InputTokens, Output: c.OutputTokens,
 			CacheRead: c.CacheReadTokens, CacheCreation: c.CacheCreationTokens,
 		}, c.Model, s.credRuntime, s.credOrd)
@@ -2803,7 +3001,7 @@ func (o *Orchestrator) handleDaemonMessage(ctx context.Context, agent agents.Age
 		if err != nil {
 			return false, nil
 		}
-		resp := o.brokerCredential(ctx, agent, req)
+		resp := o.brokerCredential(ctx, agent, taskID, req)
 		return false, o.sendMsg(ctx, link, daemon.TypeInjectCredentials, resp)
 
 	case daemon.TypeRequestSecret:
@@ -2813,6 +3011,33 @@ func (o *Orchestrator) handleDaemonMessage(ctx context.Context, agent agents.Age
 		}
 		resp := o.brokerSecret(ctx, agent, req)
 		return false, o.sendMsg(ctx, link, daemon.TypeInjectSecret, resp)
+
+	case daemon.TypeRequestLogin:
+		req, err := daemon.DecodePayload[daemon.RequestLogin](msg)
+		if err != nil {
+			return false, nil
+		}
+		return false, o.sendMsg(ctx, link, daemon.TypeInjectLogin, o.brokerLogin(ctx, agent, taskID, req))
+
+	case daemon.TypeRequestDetails:
+		req, err := daemon.DecodePayload[daemon.RequestDetails](msg)
+		if err != nil {
+			return false, nil
+		}
+		return false, o.sendMsg(ctx, link, daemon.TypeInjectDetails, o.brokerDetails(ctx, agent, taskID, req))
+
+	case daemon.TypeRequestPurchase:
+		req, err := daemon.DecodePayload[daemon.RequestPurchase](msg)
+		if err != nil {
+			return false, nil
+		}
+		return false, o.sendMsg(ctx, link, daemon.TypeInjectCard, o.brokerPurchase(ctx, agent, taskID, req))
+
+	case daemon.TypePurchaseDone:
+		if d, err := daemon.DecodePayload[daemon.PurchaseDone](msg); err == nil {
+			o.purchaseDone(ctx, agent, d)
+		}
+		return false, nil
 
 	case daemon.TypeRequestApproval:
 		req, err := daemon.DecodePayload[daemon.RequestApproval](msg)
@@ -2878,6 +3103,13 @@ func (o *Orchestrator) handleDaemonMessage(ctx context.Context, agent agents.Age
 		resp := o.toolRequest(ctx, agent, taskID, req)
 		return false, o.sendMsg(ctx, link, daemon.TypeInjectTool, resp)
 
+	case daemon.TypeRequestRoutine:
+		req, err := daemon.DecodePayload[daemon.RequestRoutine](msg)
+		if err != nil {
+			return false, nil
+		}
+		return false, o.sendMsg(ctx, link, daemon.TypeInjectRoutine, o.routine(ctx, agent, taskID, req))
+
 	case daemon.TypeRequestPlatformAction:
 		req, err := daemon.DecodePayload[daemon.RequestPlatformAction](msg)
 		if err != nil {
@@ -2888,6 +3120,16 @@ func (o *Orchestrator) handleDaemonMessage(ctx context.Context, agent agents.Age
 	case daemon.TypeRequestHiring:
 		req, err := daemon.DecodePayload[daemon.RequestHiring](msg)
 		if err != nil {
+			return false, nil
+		}
+		if req.Op == "start_services" {
+			// Waits for the host, so not in the loop everything else of this
+			// run goes through (#603).
+			go func() {
+				if err := o.sendMsg(ctx, link, daemon.TypeInjectHiring, o.hiring(ctx, agent, taskID, req)); err != nil {
+					o.Log.Warn("answer about services not delivered", "agent", agent.ID, "err", err)
+				}
+			}()
 			return false, nil
 		}
 		resp := o.hiring(ctx, agent, taskID, req)
@@ -2902,12 +3144,64 @@ func (o *Orchestrator) handleDaemonMessage(ctx context.Context, agent agents.Age
 		if o.fromConversation(ctx, taskID) {
 			question = replyWithQuestion(b.Reply, b.Question)
 		}
-		if _, err := o.Backlog.Block(ctx, taskID, b.CorrelationKey, b.SessionID, question); err != nil {
+		if b.CorrelationKey == backlog.BrowserKey {
+			if !o.browserShown(ctx, agent.ID) {
+				b.CorrelationKey = "question:" + taskID.String() // nobody could get there
+			} else if strings.TrimSpace(b.Question) != "" {
+				// The one step, and the way there beside it: no second wording of
+				// it, and no answer to tap instead of doing it.
+				question, b.Suggestions = b.Question, nil
+			}
+		}
+		if site, ok := strings.CutPrefix(b.CorrelationKey, secrets.LoginWait); ok {
+			// The form names the site, so it has to be one (#961).
+			if clean, err := secrets.CleanSite(site); err != nil {
+				b.CorrelationKey = "question:" + taskID.String()
+			} else {
+				b.CorrelationKey, b.Suggestions = secrets.LoginWait+clean, nil
+				if strings.TrimSpace(b.Question) != "" {
+					question = b.Question
+				}
+			}
+		}
+		if strings.HasPrefix(b.CorrelationKey, details.Wait) {
+			// The same for the details of the person (#962).
+			if key, err := detailsKey(b.CorrelationKey); err != nil {
+				b.CorrelationKey = "question:" + taskID.String()
+			} else {
+				b.CorrelationKey, b.Suggestions = key, nil
+				if strings.TrimSpace(b.Question) != "" {
+					question = b.Question
+				}
+			}
+		}
+		if strings.HasPrefix(b.CorrelationKey, connect.Wait) {
+			// And for an account of theirs (#985).
+			if key, err := o.connectKey(ctx, taskID, b.CorrelationKey); err != nil {
+				b.CorrelationKey = "question:" + taskID.String()
+			} else {
+				b.CorrelationKey, b.Suggestions = key, nil
+				if strings.TrimSpace(b.Question) != "" {
+					question = b.Question
+				}
+			}
+		}
+		if strings.HasPrefix(b.CorrelationKey, mailbox.Wait) {
+			// Waiting for mail (#984) takes a mailbox and somebody to wait for.
+			if key, err := o.mailKey(ctx, agent, b.CorrelationKey); err != nil {
+				b.CorrelationKey = "question:" + taskID.String()
+			} else {
+				b.CorrelationKey = key
+			}
+		}
+		if _, err := o.Backlog.Block(ctx, taskID, b.CorrelationKey, b.SessionID, question, chat.Suggestions(b.Suggestions)...); err != nil {
 			return true, err
 		}
 		_ = o.Obs.Record(ctx, agent.OrgID, agent.ID, &taskID, observability.KindLifecycle,
 			map[string]string{"status": "blocked", "correlation_key": b.CorrelationKey, "question": question})
 		o.publishTask(taskID, agent)
+		o.wakeDecided(ctx, agent.OrgID, b.CorrelationKey)
+		o.mailWasFaster(ctx, agent, taskID, b.CorrelationKey)
 		return true, nil
 
 	case daemon.TypeTaskDone:
@@ -2919,6 +3213,13 @@ func (o *Orchestrator) handleDaemonMessage(ctx context.Context, agent agents.Age
 		// every estimate the limit makes — park the value before the next run
 		// walks into the same wall.
 		o.noteCredentialRejection(ctx, agent, s, d.Error)
+		// The workspace's allowance ran out in the middle of the run: the task
+		// waits for the next month or a higher limit, like the ones behind it.
+		if d.Status == "failed" && workspace.Refused(d.Error) {
+			_, err := o.Backlog.Reopen(ctx, taskID, workspace.ExhaustedText)
+			o.publishTask(taskID, agent)
+			return true, err
+		}
 		if d.Status == statusIncomplete {
 			return true, o.handleIncomplete(ctx, agent, taskID, d)
 		}
@@ -3324,6 +3625,33 @@ func (o *Orchestrator) CreateAgentTask(ctx context.Context, agent agents.Agent, 
 		return fail(reason)
 	}
 
+	var notBefore *time.Time
+	origin := originAgentTask + ":" + agent.Slug
+	if req.At != "" {
+		// "09:00" is nine for the person it is for.
+		var zone string
+		if running, err := o.Backlog.Get(ctx, taskID); err == nil {
+			zone = o.Backlog.ZoneOf(ctx, running.ConversationID)
+		}
+		at, err := backlog.Later(req.At, backlog.ClockIn(time.Now(), zone))
+		if err != nil {
+			return fail(err.Error())
+		}
+		if strings.TrimSpace(req.Agent) != "" {
+			return fail("a follow-up is for yourself")
+		}
+		// Counted by itself: waiting is not decomposing, and what waits
+		// between two looks cannot run hot.
+		times, err := o.Backlog.AncestorsWithOrigin(ctx, taskID, originFollowUp+":")
+		if err != nil {
+			return fail("origin chain cannot be checked")
+		}
+		if times >= maxFollowUps {
+			return fail(fmt.Sprintf("this has been put off %d times already — finish it or ask a person how to go on", times))
+		}
+		notBefore, origin = &at, originFollowUp+":"+agent.Slug
+	}
+
 	// Target agent: empty = myself, otherwise a colleague from the same org.
 	targetAgent := agent
 	if slug := strings.TrimSpace(req.Agent); slug != "" && slug != agent.Slug {
@@ -3393,7 +3721,11 @@ func (o *Orchestrator) CreateAgentTask(ctx context.Context, agent agents.Agent, 
 	// The same work under another wording counts as well: an agent names the
 	// issue it is about the same way on every run, and the rest of the title
 	// differently (backlog.SameWork).
-	dup, err := o.Backlog.OpenDuplicate(ctx, targetAgent.ID, title)
+	except := uuid.Nil
+	if notBefore != nil {
+		except = taskID // the same work, later
+	}
+	dup, err := o.Backlog.OpenDuplicate(ctx, targetAgent.ID, title, except)
 	if err != nil {
 		return fail("duplicate check failed")
 	}
@@ -3402,11 +3734,12 @@ func (o *Orchestrator) CreateAgentTask(ctx context.Context, agent agents.Agent, 
 	}
 
 	created, err := o.Backlog.CreateChild(ctx, taskID, backlog.ChildSpec{
-		AgentID:  targetAgent.ID,
-		Title:    title,
-		Body:     req.Body,
-		Origin:   originAgentTask + ":" + agent.Slug,
-		Priority: req.Priority,
+		AgentID:   targetAgent.ID,
+		Title:     title,
+		Body:      req.Body,
+		Origin:    origin,
+		Priority:  req.Priority,
+		NotBefore: notBefore,
 	})
 	if err != nil {
 		return fail(err.Error())
@@ -3418,13 +3751,17 @@ func (o *Orchestrator) CreateAgentTask(ctx context.Context, agent agents.Agent, 
 		// visible on it: whoever asks later why it waited finds the answer here.
 		fields["target_paused"] = "true"
 	}
+	resp := daemon.InjectCreateTask{RequestID: req.RequestID, OK: true,
+		TaskID: created.ID.String(), Agent: targetAgent.Slug}
+	if notBefore != nil {
+		resp.At = notBefore.Format(time.RFC3339)
+		fields["not_before"] = resp.At
+	}
 	_ = o.Obs.Record(ctx, agent.OrgID, agent.ID, &taskID, observability.KindLifecycle, fields)
 	o.publishTask(created.ID, targetAgent)
 	if targetAgent.ID != agent.ID && !targetAgent.Killed {
 		o.EnsureRunning(targetAgent.ID) // delegation wakes the colleague
 	}
-	resp := daemon.InjectCreateTask{RequestID: req.RequestID, OK: true,
-		TaskID: created.ID.String(), Agent: targetAgent.Slug}
 	if targetAgent.ID != agent.ID && targetAgent.Killed {
 		// Created, as #202 wants — but the delegating agent is told, so that it
 		// can tell "delivered" from "waiting for a person" (#556).
@@ -3545,8 +3882,10 @@ func truncateRunes(s string, n int) string {
 
 // brokerCredential is the broker decision (spec/04): authorization per
 // ACCESS.md, guard rails, then short-lived pass-through from the SecretStore.
-func (o *Orchestrator) brokerCredential(ctx context.Context, agent agents.Agent, req daemon.RequestCredential) daemon.InjectCredentials {
-	out := o.brokerCredentialFor(ctx, agent, req)
+// brokerCredential hands out what an action needs. taskID is the session's
+// running task, uuid.Nil outside of one.
+func (o *Orchestrator) brokerCredential(ctx context.Context, agent agents.Agent, taskID uuid.UUID, req daemon.RequestCredential) daemon.InjectCredentials {
+	out := o.brokerCredentialFor(ctx, agent, taskID, req)
 	if out.Granted {
 		// Who acts travels with the credential: a plugin whose agents share one
 		// identity (a GitHub App) names the agent as author and signature, and
@@ -3556,15 +3895,19 @@ func (o *Orchestrator) brokerCredential(ctx context.Context, agent agents.Agent,
 	return out
 }
 
-func (o *Orchestrator) brokerCredentialFor(ctx context.Context, agent agents.Agent, req daemon.RequestCredential) daemon.InjectCredentials {
+func (o *Orchestrator) brokerCredentialFor(ctx context.Context, agent agents.Agent, taskID uuid.UUID, req daemon.RequestCredential) daemon.InjectCredentials {
 	deny := func(reason string) daemon.InjectCredentials {
 		_ = o.Obs.Record(ctx, agent.OrgID, agent.ID, nil, observability.KindCredential,
 			map[string]any{"system": req.System, "granted": false, "reason": reason})
 		return daemon.InjectCredentials{RequestID: req.RequestID, System: req.System, Granted: false, Reason: reason}
 	}
-	ok, err := o.Registry.HasAccess(ctx, agent.ID, req.System, "")
-	if err != nil || !ok {
-		return deny("no access per ACCESS.md")
+	// The account of a person is shared by that person, not by ACCESS.md.
+	personal := connect.IsSystem(req.System)
+	if !personal {
+		ok, err := o.Registry.HasAccess(ctx, agent.ID, req.System, "")
+		if err != nil || !ok {
+			return deny("no access per ACCESS.md")
+		}
 	}
 	// Plugin activation is a central enforcement point (fail-closed): a disabled
 	// or unknown target system gets no credentials.
@@ -3583,6 +3926,9 @@ func (o *Orchestrator) brokerCredentialFor(ctx context.Context, agent agents.Age
 		_ = o.Obs.Record(ctx, agent.OrgID, agent.ID, nil, observability.KindGuardrail,
 			map[string]any{"rule": "deny_system", "system": req.System, "pattern": v.Rule.Pattern})
 		return deny("forbidden by guard rail")
+	}
+	if personal {
+		return o.brokerPerson(ctx, agent, taskID, req)
 	}
 	// Local systems (NoCredentials, e.g. the dev plugin) need no secrets — the
 	// actions run entirely inside the sandbox. The checks above (ACCESS.md,
@@ -3687,6 +4033,12 @@ func (o *Orchestrator) brokerSecret(ctx context.Context, agent agents.Agent, req
 		_ = o.Obs.Record(ctx, agent.OrgID, agent.ID, nil, observability.KindCredential,
 			map[string]any{"system": "secret:" + req.Key, "granted": false, "reason": reason})
 		return daemon.InjectSecret{RequestID: req.RequestID, Key: req.Key, Granted: false, Reason: reason}
+	}
+	if req.Key == mailbox.ServerSecret { // the key that creates accounts (#984)
+		return daemon.InjectSecret{RequestID: req.RequestID, Key: req.Key, Reason: "the mail server's key stays in the control plane"}
+	}
+	if secrets.IsSignIn(req.Key) { // only browser/login, on the site itself (#961)
+		return daemon.InjectSecret{RequestID: req.RequestID, Key: req.Key, Reason: "a login is filled in by browser/login, not by a placeholder, and a session is the browser's"}
 	}
 	value, err := o.Secrets.Resolve(ctx, agent.OrgID, agent.ID, req.Key)
 	if err != nil {
@@ -3857,7 +4209,17 @@ func (o *Orchestrator) decideAction(ctx context.Context, agent agents.Agent, tas
 			}
 		}
 	}
-	if system, _, ok := strings.Cut(req.Action, ":"); ok && req.Do != "" {
+	if reason := o.selfStartedRefuses(ctx, agent, taskID, req.Action, req.Do); reason != "" {
+		return daemon.ApprovalDecision{RequestID: req.RequestID, Status: "denied", Reason: reason}
+	}
+	if system, tool, ok := strings.Cut(req.Action, ":"); ok && connect.IsSystem(system) {
+		// These plugins ask with the action itself, so it need not be named twice.
+		if reason := o.personAllows(ctx, agent, taskID, system, tool); reason != "" {
+			_ = o.Obs.Record(ctx, agent.OrgID, agent.ID, &taskID, observability.KindGuardrail,
+				map[string]any{"rule": "personal_account", "action": req.Action, "decision": "denied", "reason": reason})
+			return daemon.ApprovalDecision{RequestID: req.RequestID, Status: "denied", Reason: reason}
+		}
+	} else if ok && req.Do != "" {
 		if need, allowed := o.scopeAllows(ctx, agent, system, req.Do); !allowed {
 			_ = o.Obs.Record(ctx, agent.OrgID, agent.ID, &taskID, observability.KindGuardrail,
 				map[string]any{"rule": "access_scope", "action": req.Action, "scope": need, "decision": "denied"})
@@ -4005,6 +4367,82 @@ func (o *Orchestrator) OnApprovalDecided(ctx context.Context, appr observability
 // interpret ("take the reviewer's remarks into account") is how a rewritten
 // sentence turns back into the agent's own.
 func (o *Orchestrator) OnApprovalDecidedWithText(ctx context.Context, appr observability.Approval, corrected string) {
+	text := decisionText(appr, corrected)
+	// The approval left the waiting list: every client showing that list
+	// looks again (#619). Before, only the request was published, and a
+	// decision taken in the web stayed open in the app until something else
+	// moved.
+	o.events.Publish(Event{Type: "approval", AgentID: appr.AgentID.String(), OrgID: appr.OrgID,
+		Data: map[string]string{"approval_id": appr.ID.String(), "action": appr.Action, "status": appr.Status}})
+	// Kept before anybody is looked for: the task may be parked on this
+	// approval between the two (#989).
+	o.mu.Lock()
+	for id, d := range o.decided {
+		if time.Since(d.at) > time.Hour {
+			delete(o.decided, id)
+		}
+	}
+	if o.decided == nil {
+		o.decided = map[uuid.UUID]earlyDecision{}
+	}
+	o.decided[appr.ID] = earlyDecision{text: text, at: time.Now()}
+	o.mu.Unlock()
+	o.wakeApproved(ctx, appr.OrgID, appr.ID, text)
+}
+
+// earlyDecision is what the agent is told once its task waits for it.
+type earlyDecision struct {
+	text string
+	at   time.Time
+}
+
+// wakeApproved wakes the task that waits for the approval. Where none does
+// yet, the decision stays for wakeDecided.
+func (o *Orchestrator) wakeApproved(ctx context.Context, orgID, id uuid.UUID, text string) {
+	_, err := o.Backlog.CorrelateWake(ctx, orgID, "approval:"+id.String(), text)
+	switch {
+	case errors.Is(err, backlog.ErrNotFound):
+	case err != nil:
+		o.Log.Warn("approval correlation", "approval", id, "err", err)
+	default:
+		o.mu.Lock()
+		delete(o.decided, id)
+		o.mu.Unlock()
+	}
+}
+
+// wakeDecided is for a task that has just been parked on key: when that is an
+// approval somebody decided while the agent was still finishing its answer, no
+// event for it will come any more (#989).
+func (o *Orchestrator) wakeDecided(ctx context.Context, orgID uuid.UUID, key string) {
+	raw, ok := strings.CutPrefix(key, "approval:")
+	id, err := uuid.Parse(raw)
+	if !ok || err != nil {
+		return
+	}
+	o.mu.Lock()
+	d, kept := o.decided[id]
+	o.mu.Unlock()
+	if !kept {
+		appr, err := o.Obs.GetApproval(ctx, orgID, id)
+		if err != nil {
+			if !errors.Is(err, observability.ErrNotFound) {
+				o.Log.Warn("approval of a parked task not readable", "approval", id, "err", err)
+			}
+			return
+		}
+		// Decided a moment ago, its own event is under way and carries what a
+		// reviewer corrected. Decided long ago, it was before a restart.
+		if appr.DecidedAt == nil || time.Since(*appr.DecidedAt) < 10*time.Second {
+			return
+		}
+		d.text = decisionText(appr, "")
+	}
+	o.wakeApproved(ctx, orgID, id, d.text)
+}
+
+// decisionText is what the agent is told about a decision.
+func decisionText(appr observability.Approval, corrected string) string {
 	text := fmt.Sprintf("The approval for %q was granted. Perform the action again through the action proxy now, with exactly the same parameters — the approval holds for those and no others — and finish the task.", appr.Action)
 	if corrected != "" {
 		text = fmt.Sprintf("The approval for %q was granted, and the text was CHANGED by the reviewer. "+
@@ -4014,16 +4452,7 @@ func (o *Orchestrator) OnApprovalDecidedWithText(ctx context.Context, appr obser
 	if appr.Status == "denied" {
 		text = fmt.Sprintf("The approval for %q was DENIED. Do not perform the action; choose another way or escalate.", appr.Action)
 	}
-	// The approval left the waiting list: every client showing that list
-	// looks again (#619). Before, only the request was published, and a
-	// decision taken in the web stayed open in the app until something else
-	// moved.
-	o.events.Publish(Event{Type: "approval", AgentID: appr.AgentID.String(), OrgID: appr.OrgID,
-		Data: map[string]string{"approval_id": appr.ID.String(), "action": appr.Action, "status": appr.Status}})
-	if _, err := o.Backlog.CorrelateWake(ctx, appr.OrgID, "approval:"+appr.ID.String(), text); err != nil &&
-		!errors.Is(err, backlog.ErrNotFound) {
-		o.Log.Warn("approval correlation", "approval", appr.ID, "err", err)
-	}
+	return text
 }
 
 // Kill is the kill switch for one agent: set the flag, abort the running

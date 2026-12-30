@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -139,6 +140,9 @@ func TestErzaehlenSiehtDieGruppe(t *testing.T) {
 			t.Errorf("narration prompt lacks %q", will)
 		}
 	}
+	if !strings.Contains(m.system, "Never ask for a password") {
+		t.Error("the prompt lets the agent ask for a password in the chat (#961)")
+	}
 	if !strings.Contains(m.system, "Never talk about the machinery") {
 		t.Error("the narration must be told not to talk about tasks and runs")
 	}
@@ -191,5 +195,104 @@ func TestKonfigNurWennAngeboten(t *testing.T) {
 	}
 	if !strings.Contains(m.prompt, "alle: 30m") {
 		t.Fatalf("the heartbeat must be in the prompt:\n%s", m.prompt)
+	}
+}
+
+// TestTriageFuerSpaeter (#956): the turn is told the person's clock and may
+// name when a task starts.
+func TestTriageFuerSpaeter(t *testing.T) {
+	m := &fangModell{antwort: `{"action":"task","title":"Look again","body":"Look","at":"2030-01-31T09:00","text":"Will do."}`}
+	now := time.Date(2030, 1, 30, 14, 5, 0, 0, time.FixedZone("", 3600))
+	e, err := Triagieren(context.Background(), m, Rahmen{Rolle: "Demo", Jetzt: now}, "", nil, nil, nil, "Look again tomorrow at nine", nil)
+	if err != nil || e.Aktion != AktionAufgabe || e.Wann != "2030-01-31T09:00" {
+		t.Fatalf("%+v, %v", e, err)
+	}
+	if !strings.Contains(m.prompt, "Wednesday, 2030-01-30 14:05 (+01:00)") {
+		t.Fatalf("the clock is missing:\n%s", m.prompt)
+	}
+}
+
+// TestTriageRegelmaessig (#957): a decision may name a rhythm, and the turn
+// knows what is repeated for this conversation already.
+func TestTriageRegelmaessig(t *testing.T) {
+	m := &fangModell{antwort: `{"action":"task","title":"Send the numbers","body":"Send","every":"mon 09:00","text":"Will do."}`}
+	e, err := Triagieren(context.Background(), m, Rahmen{Rolle: "Demo", Regelmaessig: []string{"Read the list — day 09:00"}}, "", nil, nil, nil, "The numbers every Monday", nil)
+	if err != nil || e.Aktion != AktionAufgabe || e.Wiederholt != "mon 09:00" {
+		t.Fatalf("%+v, %v", e, err)
+	}
+	if !strings.Contains(m.prompt, "Read the list — day 09:00") {
+		t.Fatalf("what repeats is missing:\n%s", m.prompt)
+	}
+}
+
+type mithoerer struct{ req llm.Request }
+
+func (*mithoerer) Name() string { return "test" }
+func (m *mithoerer) Complete(_ context.Context, req llm.Request) (string, error) {
+	m.req = req
+	return `{"action":"answer","text":"Yes."}`, nil
+}
+
+// TestTheTurnNamesTheLanguageOfTheMessage (#910): an agent described in
+// German is told by name that an English message gets an English answer.
+func TestTheTurnNamesTheLanguageOfTheMessage(t *testing.T) {
+	for nachricht, will := range map[string]string{
+		"Is 300 euros for a thousand flyers reasonable, roughly?": "(This message is in English.",
+		"Sind 300 Euro für tausend Flyer ungefähr in Ordnung?":    "(This message is in German.",
+		"👍": "",
+	} {
+		m := &mithoerer{}
+		if _, err := Triagieren(context.Background(), m, Rahmen{Seele: "Du bist Kurt und redest kurz."}, "", nil, nil, nil, nachricht, nil); err != nil {
+			t.Fatal(err)
+		}
+		got := m.req.Messages[0].Content
+		if will == "" && strings.Contains(got, "(This message is in") || !strings.Contains(got, will) {
+			t.Errorf("%q: the prompt ends %q", nachricht, got[max(0, len(got)-200):])
+		}
+	}
+}
+
+// reihum gives one answer after the other.
+type reihum struct {
+	antworten []string
+	gefragt   []llm.Request
+}
+
+func (m *reihum) Name() string { return "reihum" }
+func (m *reihum) Complete(_ context.Context, req llm.Request) (string, error) {
+	m.gefragt = append(m.gefragt, req)
+	a := m.antworten[0]
+	m.antworten = m.antworten[1:]
+	return a, nil
+}
+
+// "Sure, I'll have a look" without the JSON object was posted as the answer,
+// and no task existed (#923).
+func TestTriageAsksAgainForASentenceWithoutFormat(t *testing.T) {
+	const zusage = "Klar, Ada, ich schau mir das an und melde mich."
+	aufgabe := `{"action":"task","title":"Fahrradtrends suchen","body":"Neue Trends im Web suchen.","text":"Klar, ich schau nach."}`
+	frage := func(m *reihum) Entscheidung {
+		t.Helper()
+		e, err := Triagieren(context.Background(), m, Rahmen{}, "", nil, nil, nil, "such nach neuen Fahrradtrends", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	m := &reihum{antworten: []string{zusage, aufgabe}}
+	if e := frage(m); e.Aktion != AktionAufgabe || e.Titel == "" {
+		t.Errorf("the promise stayed an answer: %+v", e)
+	}
+	if n := m.gefragt[1].Messages; len(n) != 3 || n[1].Content != zusage || n[2].Role != "user" {
+		t.Errorf("the second question does not carry the first answer: %+v", n)
+	}
+	// It keeps to its sentence: then that is what it says.
+	if e := frage(&reihum{antworten: []string{zusage, zusage}}); e.Aktion != AktionAntwort || e.Text != zusage {
+		t.Errorf("got %+v", e)
+	}
+	// An emoji is not asked about.
+	m = &reihum{antworten: []string{"👍"}}
+	if e := frage(m); e.Aktion != AktionAntwort || len(m.gefragt) != 1 {
+		t.Errorf("got %+v after %d questions", e, len(m.gefragt))
 	}
 }

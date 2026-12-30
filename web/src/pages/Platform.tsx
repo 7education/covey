@@ -9,9 +9,14 @@ import {
 import ChoiceList from "../components/ChoiceList";
 import { NavIcon } from "../components/navicons";
 import Organizations from "./Organizations";
+import Reports from "./Reports";
+import Connect from "./platform/Connect";
+import Signin from "./platform/Signin";
+import Messenger from "./platform/Messenger";
 import PlatformHeader from "./platform/Header";
 import Mail from "./platform/Mail";
 import Push from "./platform/Push";
+import Workspaces from "./platform/Workspaces";
 
 // The platform panel: the installation, not an organisation inside it.
 //
@@ -25,6 +30,8 @@ export default function Platform({ me }: { me: Principal }) {
     <Routes>
       <Route index element={<Organizations me={me} />} />
       <Route path="accounts" element={<Accounts me={me} />} />
+      <Route path="workspaces" element={<Workspaces me={me} />} />
+      <Route path="reports" element={<><PlatformHeader /><Reports path="/platform/reports" /></>} />
       <Route path="settings" element={<Settings />} />
       <Route path="mail" element={<Mail />} />
       <Route path="push" element={<Push />} />
@@ -399,8 +406,11 @@ function Settings() {
           seven independent lines — and the password as an eighth. push.*
           likewise (#431): its empty values mean "the environment decides",
           which only its own page can show. */}
+      {settings.data && <Signin settings={settings.data} />}
+      {settings.data && <Connect settings={settings.data} />}
+      {settings.data && <Messenger settings={settings.data} />}
       {(settings.data ?? [])
-        .filter((s) => !s.key.startsWith("mail.") && !s.key.startsWith("push."))
+        .filter((s) => !["mail.", "push.", "connect.", "messenger.", "signin."].some((p) => s.key.startsWith(p)))
         .map((s) => (
           <SettingRow key={s.key} setting={s} />
         ))}

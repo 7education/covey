@@ -1,14 +1,17 @@
-import { useState } from "react";
+import { useConfigClosed } from "../components/ConfigSource";
+import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api, del, post, type AgentTemplate, type Agent, type Principal } from "../api";
 import { slugify } from "../names";
 import { Modal } from "../components/Modal";
+import { Refused } from "../components/Refused";
 
 export default function Templates({ me }: { me: Principal }) {
   const { t, i18n } = useTranslation();
   const qc = useQueryClient();
   const canManage = me.Role === "org_admin" || me.Role === "agent_owner";
+  const closed = useConfigClosed();
 
   const templates = useQuery({
     queryKey: ["templates", i18n.language],
@@ -28,13 +31,13 @@ export default function Templates({ me }: { me: Principal }) {
   return (
     <div style={{ maxWidth: 860 }}>
       <div className="flex items-center justify-between mb-4">
-        <h1 className="text-[22px]">{t("templates.title")}</h1>
+        <h1 className="page-title">{t("templates.title")}</h1>
       </div>
 
       {templates.isLoading && <p className="muted text-sm">{t("templates.loading")}</p>}
       {templates.isError && <p className="danger-text text-sm">{t("templates.loadError")}</p>}
 
-      {list.length === 0 && !templates.isLoading && (
+      {templates.data !== undefined && list.length === 0 && (
         <div className="card" style={{ padding: "32px 24px", textAlign: "center" }}>
           <p className="muted text-sm" style={{ marginBottom: 8 }}>
             {t("templates.noTemplates")}
@@ -51,12 +54,14 @@ export default function Templates({ me }: { me: Principal }) {
             key={tpl.id}
             template={tpl}
             canManage={canManage}
+            canUse={canManage && !closed}
             locale={locale}
             onPreview={() => setPreviewing(tpl)}
             onInstantiate={() => setInstantiating(tpl)}
             onDelete={() => {
               if (confirm(t("templates.deleteConfirm", { name: tpl.name }))) deleteTemplate.mutate(tpl.id);
             }}
+            refused={<Refused of={deleteTemplate} at={(id) => id === tpl.id} />}
           />
         ))}
       </div>
@@ -64,7 +69,7 @@ export default function Templates({ me }: { me: Principal }) {
       {previewing && (
         <PreviewModal
           template={previewing}
-          canManage={canManage}
+          canManage={canManage && !closed}
           onClose={() => setPreviewing(null)}
           onUse={() => {
             const tpl = previewing;
@@ -92,17 +97,21 @@ export default function Templates({ me }: { me: Principal }) {
 function TemplateCard({
   template,
   canManage,
+  canUse,
   locale,
   onPreview,
   onInstantiate,
   onDelete,
+  refused,
 }: {
   template: AgentTemplate;
   canManage: boolean;
+  canUse: boolean;
   locale: string;
   onPreview: () => void;
   onInstantiate: () => void;
   onDelete: () => void;
+  refused: ReactNode;
 }) {
   const { t } = useTranslation();
   const bundle = template.bundle as { agent?: { runtime?: string; model?: string } };
@@ -116,7 +125,7 @@ function TemplateCard({
           <div className="flex items-center gap-2">
             <div className="font-medium" style={{ fontSize: 15 }}>{template.name}</div>
             {template.builtin && (
-              <span className="badge" style={{ fontSize: 11 }}>{t("templates.builtinBadge")}</span>
+              <span className="badge" style={{ fontSize: 12 }}>{t("templates.builtinBadge")}</span>
             )}
           </div>
           {template.description && (
@@ -136,7 +145,7 @@ function TemplateCard({
           <button className="btn sm" onClick={onPreview}>
             {t("templates.preview")}
           </button>
-          {canManage && (
+          {canUse && (
             <button className="btn sm primary" onClick={onInstantiate}>
               {t("templates.use")}
             </button>
@@ -148,6 +157,7 @@ function TemplateCard({
           )}
         </div>
       </div>
+      {refused}
     </div>
   );
 }
@@ -267,9 +277,8 @@ function PreviewModal({
             style={{
               margin: 0,
               padding: "10px 12px",
-              background: "var(--surface-1)",
-              border: "0.5px solid var(--border)",
-              borderRadius: 8,
+              background: "var(--fill)",
+              borderRadius: 12,
               fontSize: 12,
               lineHeight: 1.55,
               whiteSpace: "pre-wrap",

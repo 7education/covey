@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"covey/internal/agents"
+	"covey/internal/connect"
 	"covey/internal/daemon"
 	"covey/internal/notify"
 	"covey/internal/observability"
@@ -121,7 +122,7 @@ func (o *Orchestrator) checkCredential(ctx context.Context, st secrets.Stored) {
 	}
 
 	now := time.Now()
-	info, err := o.probeStored(ctx, inspector, prober, cred)
+	info, err := o.probeStored(ctx, st.OrgID, inspector, prober, cred)
 	rec := secrets.Probe{At: now, Identity: info.Identity, ExpiresAt: info.ExpiresAt,
 		CredentialID: info.ID, Rotatable: info.Rotatable}
 	if err != nil {
@@ -206,11 +207,11 @@ func (o *Orchestrator) storedCredential(ctx context.Context, st secrets.Stored, 
 }
 
 // probeStored asks the plugin the richest question it answers.
-func (o *Orchestrator) probeStored(ctx context.Context, inspector target.CredentialInspector, prober target.Prober, cred target.Credential) (target.CredentialInfo, error) {
+func (o *Orchestrator) probeStored(ctx context.Context, orgID uuid.UUID, inspector target.CredentialInspector, prober target.Prober, cred target.Credential) (target.CredentialInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, credentialProbeTimeout)
 	defer cancel()
 	// The URL is the organisation's; the request is the control plane's (#692).
-	ctx, err := orgURLContext(ctx, cred.BaseURL)
+	ctx, err := o.orgURLContext(ctx, orgID, cred.BaseURL)
 	if err != nil {
 		return target.CredentialInfo{}, err
 	}
@@ -250,7 +251,7 @@ func (o *Orchestrator) rotateStored(ctx context.Context, st secrets.Stored, syst
 	}
 	inspector, _ := target.Inspects(sys)
 	prober, _ := target.Probes(sys)
-	seen, err := o.probeStored(ctx, inspector, prober, next)
+	seen, err := o.probeStored(ctx, st.OrgID, inspector, prober, next)
 	if err != nil {
 		return fail("verify", err)
 	}
@@ -279,7 +280,7 @@ func (o *Orchestrator) rotateStored(ctx context.Context, st secrets.Stored, syst
 // the credential. The secret the run was given is marked — the agent's own
 // before the assigned org-wide one, as Resolve chose it — and a person hears
 // about it once.
-func (o *Orchestrator) noteTargetRejection(ctx context.Context, agent agents.Agent, payload json.RawMessage) {
+func (o *Orchestrator) noteTargetRejection(ctx context.Context, agent agents.Agent, taskID uuid.UUID, payload json.RawMessage) {
 	var ev struct {
 		Action   string `json:"action"`
 		Rejected bool   `json:"credential_rejected"`
@@ -289,6 +290,14 @@ func (o *Orchestrator) noteTargetRejection(ctx context.Context, agent agents.Age
 		return
 	}
 	system, _, _ := strings.Cut(ev.Action, ":")
+	if connect.IsSystem(system) {
+		// A person's sign-in: the next action fetches a new token and learns
+		// whether it still holds.
+		if account, _, reason, _ := o.personAccount(ctx, agent, taskID, system); reason == "" {
+			o.Connect.Rejected(account, system)
+		}
+		return
+	}
 	if system == "" || o.Secrets == nil {
 		return
 	}

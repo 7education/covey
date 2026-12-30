@@ -44,7 +44,7 @@ The persistent home covers files — **not** episodic memory across tasks. There
 
 ### The home in the web interface
 
-The home is open in the web interface as a **file browser** (the *Files* tab on the agent): look through it, open things, edit text files, upload and download, create folders, rename, delete. That makes "what is actually lying around at this agent?" a question for the UI rather than for a shell on the host — and the way to hand an agent material (a template, a price list, a data set) no longer leads through a target system as a detour.
+The home is open in the web interface as a **file browser** (the *Files* tab on the agent): look through it, open things, edit text files, upload and download, create folders, rename, delete. That makes "what is actually lying around at this agent?" a question for the UI rather than for a shell on the host — and the way to hand an agent material (a template, a price list, a data set) no longer leads through a target system as a detour. The list has one entry a row, with a menu for what can be done to it; everything that adds is behind one "+", and the home store stands under it as one line that unfolds, by itself only when a backup failed (#940).
 
 **Whole folders, in both directions.** In: several files at once, via dialog or drag & drop — including a complete folder whose structure is preserved (the browser does not deliver a file tree here but entries the UI walks itself). Out: selected entries and whole folders as a **ZIP**, streamed rather than staged. The size is measured beforehand — "too large" has to be an error, not an archive that breaks off mid-download without showing it.
 
@@ -146,9 +146,39 @@ An agent's complete configuration is portable as a **JSON bundle** (`GET /api/v1
 
 Skills travel in full deliberately: unlike secrets there is nothing confidential about them, and a bundle that named only names would produce an agent without its procedures on import — which would not show up at import time but only during a run. On import the same separation of the two levels applies: agent-owned skills are created, while for library skills it links an **already existing version of the same name** instead of overwriting it (it may belong to other agents) and reports that as a warning.
 
+The bundle also carries the agent's **look** — `"look": {"plumage": "teal", "build": "egg", "facing": "left"}` in the `agent` block. An agent is drawn as a bird, and where nobody chose one its slug decides; an export writes the look out in full, so the bird stays the same under another slug. Plumages: `yellow`, `blue`, `green`, `violet`, `coral`, `rose`, `teal`, `orange`; builds: `round`, `egg`, `broad`, `tall`; facing: `right`, `left`. A part left out comes from the slug, an unknown name is refused. Whoever may change the profile changes the look there (`PATCH /agents/{id}/profile` with `look`; `{}` returns to the slug's bird), and a changed slug keeps the bird its colleagues know.
+
 Limits are preserved in the process: **secret values and webhook tokens never leave the platform** — the import reassigns existing org secrets by name, reports missing ones as a warning and generates a fresh token when the webhook is enabled. The import always creates a **new** agent (slug collision → `409`, `?slug=` overrides) and is subject to the same RBAC as the individual endpoints: bundles with guard rails, egress or tool allowlists are imported only by `org_admin`/`security` (fail-closed).
 
 Besides creating anew there is **overwriting an existing agent from a bundle**, which takes over **the config files and the skills** (`POST /api/v1/agents/{id}/config/import`; in the UI the *Import bundle (config only)* button on the config tab). The skills belong to that, now that procedures are migrating there out of `PLAYBOOKS.md` — a pure file takeover would otherwise be half an import; it acts additively, and existing skills the bundle does not know about stay in place. Everything else in the bundle — master data, board columns, guard rails, egress templates, secret assignments — is ignored; the target agent keeps its identity, secrets and assignments. The storage and write-through path is identical to `PUT /config` (a new config version, the same security-role boundary for tool allowlists/egress). This is how you distribute a shared base config across several existing agents without creating them anew.
+
+### An organisation as a directory
+
+A bundle carries one agent. An **organisation** is described by a directory, usually a Git repository, and the binary builds it (#915):
+
+```
+covey.yaml                     kind: covey.org-config, version: 1 — description, target systems, departments,
+                               egress (base hosts, templates), guard rails, service images
+agents/<slug>/agent.yaml       master data, department, supervisor, seat, services, board, guard rails, secret names
+agents/<slug>/*.md             the config files, each as itself (README.md is for people and is not read)
+agents/<slug>/skills/<name>/   agent-owned skills
+skills/<name>/                 library skills
+workflows/<slug>.yaml          workflows ([`29-workflows.md`](29-workflows.md)), unchanged
+```
+
+Prose stays Markdown, so that a review reads a diff; YAML carries what is a value. `covey config validate` checks a directory without an instance, `plan` shows the difference to one, `apply` carries it out, `export` writes an instance as such a directory. The export of an instance, planned against that instance, is no change. With `-detailed-exitcode`, a successful `plan` exits with 2 if it lists steps to apply and 0 otherwise. A failed plan exits with 1.
+
+What holds for all of them:
+
+- **An API client, no second way in.** The commands work with an API key and have the rights of its seat: roles, checks and the audit log are those of the interface. The control plane needs no credential for a repository.
+- **What the directory does not mention is not touched.** A missing key says nothing; an empty list says "none". What an instance has beyond a section that is there is reported and stays, and only `-prune` removes it. A replaced guard rail therefore stands beside its successor until somebody prunes: an apply never loosens a limit in passing.
+- **`ACCESS.md` and `EGRESS.md` count as a whole**, as they do in the editor: a line missing in the file is an access taken away. A folder without the file leaves the area alone.
+- **Whole objects are never deleted** — agents, departments, egress templates, library skills, workflows, board columns — with `-prune` neither. A folder missing from a checkout must not take an agent's home and memory along.
+- **A new agent is a draft.** Hiring stays a human act.
+- **No credentials.** The directory names secrets and seats. One that the instance does not have is a warning, and the rest is built. The same goes for a person who has no seat there.
+- **One place to change things, where an organisation wants that.** `managed_by` in `covey.yaml` names the repository. The apply that brings it closes the configuration: every route that writes what a directory describes answers 423 to everybody except the API key that applies — in the interface, through other keys, for the actions of agents (`create_agent`, `set_agent_config`, `enable_target`, `add_egress_host`) and for accepting a proposal. The server enforces it; the interface only shows it. It is bound to the key and not to a role, because the people in the interface have the role too; a rotation carries it over. What the directory cannot say stays with people: hiring, stopping, deleting an agent, work, approvals, credentials, seats, members. A missing key does not open the configuration. An `org_admin` opens it in the browser at any time, and the next apply closes it again.
+- **The instance can read the repository itself** (#982). An `org_admin` connects it under *Organization → General*: address, branch, directory, and a token that may read it, sealed like any other and never shown again; it goes to the repository's host only. covey asks the provider's API (GitHub, GitLab, their self-hosted forms) for one commit's files and runs no git. *Look at changes* makes the plan of `covey config`, and applying carries out exactly the one that was shown: if the branch or the organisation has moved on, nothing happens and the plan is shown anew. The steps go through the instance's own API in the name of the person who approved them, so roles, checks and the audit trail are the same. From the first apply on, the connection holds the closed configuration in the place of an API key. One run per organisation at a time. A key can neither connect a repository nor apply it. What takes no person, a webhook or a poll, is not built yet.
+- **Checked before the first change.** Unknown keys, broken files and references that lead nowhere stop a run before it starts. An apply is not one transaction, though: it stops at the first refusal, what was done stays, and the next run continues from there.
 
 ### Example: `SOUL.md` (sketch)
 

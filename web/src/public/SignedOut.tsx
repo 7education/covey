@@ -11,48 +11,41 @@ import { useEffect } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import i18n, { initialLang, ladeSprache } from "../i18n";
-import { PublicBackground, BirdMark } from "./chrome";
+import { Blatt } from "./chrome";
 import GitHubLink from "../components/GitHubLink";
 import LangPicker from "../components/LangPicker";
 import LoginCard from "./LoginCard";
 import Reset from "./Reset";
 import SignUp from "./SignUp";
+import Invite from "./Invite";
 import Verify from "./Verify";
 import { usePublicLang } from "./lang";
 import { useSignupState } from "./signupState";
 import { LANGS, PUBLIC_ROUTES, matchRoute, pathOf, type Lang } from "./routes";
 
-/* The sign-in page: wordmark, one line, the card. */
+/* The sign-in page: one line, the card. */
 function AnmeldenPage({ onLogin, direct = false }: { onLogin: () => void; direct?: boolean }) {
   const error = new URLSearchParams(useLocation().search).get("sso_error");
   const { t } = useTranslation();
   return (
-    <div className="landing pub-signin">
-      <div className="pub-signin-brand login-rise">
-        <BirdMark size={52} />
-        <h1 className="login-wordmark">covey</h1>
-      </div>
-      <p
-        className="landing-tagline login-rise"
-        style={{ animationDelay: "0.08s", textAlign: "center" }}
-      >
-        {t("login.subtitle")}
-      </p>
+    <Blatt>
+      <h1 className="pub-gross">{t("login.welcome")}</h1>
+      <p className="pub-lead">{t("login.lead")}</p>
       {direct ? (
-        <div className="login-card login-rise">
+        <div className="pub-form">
           {error && (
-            <p className="danger-text text-xs mb-3" role="alert">
+            <p className="pub-error" role="alert">
               {t(`login.ssoError.${error}`, t("login.ssoError.failed"))}
             </p>
           )}
-          <a className="btn primary w-full justify-center" href="/api/sso/start">
+          <a className="btn primary pub-go" href="/api/sso/start">
             {t("login.companyLogin")}
           </a>
         </div>
       ) : (
         <LoginCard onLogin={onLogin} />
       )}
-    </div>
+    </Blatt>
   );
 }
 
@@ -104,15 +97,16 @@ export default function SignedOut({ onLogin }: { onLogin: () => void }) {
   };
 
   return (
-    <div className="login-bg pub-shell">
-      <PublicBackground />
+    <div className="pub-shell">
       <div className="pub-top">
-        <GitHubLink url={installation.source} />
+        <span className="pub-host">{window.location.host}</span>
         <LangPicker onSelect={wechsleSprache} />
       </div>
       <main className="pub-main">
         {loading ? null : failed ? (
-          <p role="alert">{t("login.ssoError.unavailable")}</p>
+          <Blatt zustand="thinking">
+            <p className="pub-error" role="alert">{t("login.ssoError.unavailable")}</p>
+          </Blatt>
         ) : installation.sso_only ? (
           <AnmeldenPage onLogin={onLogin} direct />
         ) : (
@@ -125,12 +119,21 @@ export default function SignedOut({ onLogin }: { onLogin: () => void }) {
             {/* No language in the path — they come from a mail (routes.ts). */}
             <Route path="/verify" element={<Verify onLogin={onLogin} />} />
             <Route path="/reset" element={<Reset />} />
+            <Route path="/invite" element={<Invite />} />
             {/* The query travels along: the single sign-on callback names its
                 failure in ?sso_error=, and the card is what shows it (#734). */}
             <Route path="*" element={<Navigate to={ziel + search} replace />} />
           </Routes>
         )}
       </main>
+      {/* The licence names the source, and the source is one click away: whoever
+          is offered the service is entitled to the code (AGPL-3.0). */}
+      {installation.source && (
+        <footer className="pub-fuss">
+          <span>{t("login.openSource")}</span>
+          <GitHubLink url={installation.source} variant="menu" />
+        </footer>
+      )}
     </div>
   );
 }

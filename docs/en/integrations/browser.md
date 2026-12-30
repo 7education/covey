@@ -11,9 +11,8 @@ and types — like a user, only without a visible window. A real Chromium is
 driven over the DevTools protocol (chromedp, pure Go); "headless" means the
 same engine, full rendering.
 
-> Short version: enable the plugin, unlock it in `ACCESS.md`, add the target
-> hosts to the **egress allowlist**. No secrets needed — the browser runs
-> locally in the sandbox.
+> Short version: every agent has it. Add the target hosts to the **egress
+> allowlist**. No secrets needed — the browser runs locally in the sandbox.
 
 ---
 
@@ -55,13 +54,14 @@ ask `console` after every step.
 
 ## 3. Setup
 
-1. Enable the plugin in the org (no secrets).
-2. In the agent's `ACCESS.md`:
+1. Nothing to enable: the browser is on for every organisation and every
+   agent. An organisation switches it off under target systems.
+2. The agent's `ACCESS.md` only has to mention it to limit it or to go
+   without:
    ```
    - system: browser scope: navigate,content,screenshot,click,type
+   - system: browser scope: none
    ```
-   Grant only what the agent needs. A QA agent that tests across devices also
-   gets `viewport,scroll,press,hover,select,emulate,console`.
 3. **Egress:** add every host the agent should call to the org's egress
    allowlist. Without approval no page loads — a failed navigation is almost
    always a missing egress rule.
@@ -69,13 +69,26 @@ ask `console` after every step.
    `Dockerfile.sandbox`). `COVEY_BROWSER_CHROME_PATH` overrides the browser
    path if necessary.
 
+### Searching the web
+
+An agent with a browser searches and reads the web with it, so that the live
+view shows what it looks up. Claude Code's own `WebFetch` and `WebSearch` are not
+offered to such a run. The search page is Bing (`www.bing.com`), because it
+answers a browser without a window; most others ask it to prove it is no robot.
+
+In an organisation with a closed network, put `www.bing.com` on the allowlist
+together with the hosts the agent may read. Without it the agent keeps
+`WebSearch` and reads the hits in the browser. A `COVEY_RUNTIME_TOOLS` of your
+own is taken as it is ([Deployment](../operations/deployment.md)).
+
 ## 4. Security model
 
 - **No long-lived secret in the sandbox:** the browser gets no brokered
-  credentials automatically. If the agent has to log into a web app, the
-  credentials come short-lived and scoped through the broker (e.g. as a
-  deposited login the agent types into a form) — never permanently in the
-  browser profile.
+  credentials automatically. If the agent has to sign in on a site, covey fills
+  in the login stored for exactly that site (`browser:login`). If it needs an
+  account there first, covey makes up the password, keeps it and sends the
+  registration form (`browser:sign_up`), only in a task a person gave. The
+  agent sees neither password.
 - **Egress is the hard limit:** the browser is the most powerful egress tool
   there is; the sandbox's network barrier gates every request.
 - **Guard rails per action:** one subject per action — `browser:navigate`,

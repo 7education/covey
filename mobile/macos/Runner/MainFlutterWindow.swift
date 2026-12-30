@@ -18,12 +18,28 @@ class MainFlutterWindow: NSWindow {
   private var notices: LocalNotices?
   private var voice: SpeechVoice?
   private var audioFiles: AudioFileDecoder?
+  private var pdf: PdfPages?
+  private var signIn: SignInWindow?
+  private var corner: CornerBirds?
+
+  /// The name the window's frame is kept under in the user defaults.
+  private static let frameName = "covey.main"
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
-    let windowFrame = self.frame
     self.contentViewController = flutterViewController
-    self.setFrame(windowFrame, display: true)
+    // The window opens where and as large as it was left. On a first start
+    // it is large enough for the sidebar, the list, a conversation and the
+    // agent's sheet beside it - the 800 x 600 of the template shows three of
+    // the four - and no larger than the screen it opens on.
+    self.minSize = NSSize(width: 380, height: 480)
+    if !self.setFrameUsingName(MainFlutterWindow.frameName) {
+      let screen = (self.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+      let size = NSSize(width: min(1180, screen.width), height: min(780, screen.height))
+      let origin = NSPoint(x: screen.midX - size.width / 2, y: screen.midY - size.height / 2)
+      self.setFrame(NSRect(origin: origin, size: size), display: true)
+    }
+    self.setFrameAutosaveName(MainFlutterWindow.frameName)
     // Closing the window hides it: the app keeps answering the dictation
     // shortcut (#355), and the Dock icon brings it back.
     self.isReleasedWhenClosed = false
@@ -82,6 +98,18 @@ class MainFlutterWindow: NSWindow {
     // in Dart like a meeting (mobile/darwin/AudioFileDecoder.swift).
     audioFiles = AudioFileDecoder(messenger: flutterViewController.engine.binaryMessenger)
 
+    // A PDF's pages as pictures (#874, mobile/darwin/PdfPages.swift).
+    pdf = PdfPages(messenger: flutterViewController.engine.binaryMessenger)
+
+    // Signing in with Apple or Google (#1019, mobile/darwin/SignInWindow.swift).
+    signIn = SignInWindow(messenger: flutterViewController.engine.binaryMessenger)
+
+    // The birds in a corner of the screen (#913).
+    corner = CornerBirds(messenger: flutterViewController.engine.binaryMessenger) { [weak self] in
+      NSApp.activate(ignoringOtherApps: true)
+      self?.makeKeyAndOrderFront(nil)
+    }
+
     // The profile photo (#377): the Mac has no system camera screen to
     // borrow, so the app opens a small camera sheet of its own.
     camera = FlutterMethodChannel(name: "covey/camera", binaryMessenger: flutterViewController.engine.binaryMessenger)
@@ -119,6 +147,8 @@ final class LocalNotices: NSObject, UNUserNotificationCenterDelegate {
 
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     switch call.method {
+    case "timeZone":
+      result(TimeZone.current.identifier)
     case "authorize":
       if watching == nil {
         watching = ProcessInfo.processInfo.beginActivity(
@@ -193,6 +223,21 @@ final class LocalNotices: NSObject, UNUserNotificationCenterDelegate {
       UNUserNotificationCenter.current().add(request) { error in
         DispatchQueue.main.async { result(error?.localizedDescription) }
       }
+    case "settle":
+      // What was read elsewhere leaves the notification centre (#930); what
+      // arrived after the instance was asked stays.
+      let args = call.arguments as? [String: Any] ?? [:]
+      let read = Set(args["read"] as? [String] ?? [])
+      let before = args["before"] as? Double ?? 0
+      let center = UNUserNotificationCenter.current()
+      center.getDeliveredNotifications { shown in
+        let gone = shown.filter {
+          read.contains($0.request.content.userInfo["agent_id"] as? String ?? "")
+            && $0.date.timeIntervalSince1970 * 1000 < before
+        }
+        center.removeDeliveredNotifications(withIdentifiers: gone.map(\.request.identifier))
+      }
+      result(nil)
     case "badge":
       let n = call.arguments as? Int ?? 0
       NSApp.dockTile.badgeLabel = n > 0 ? "\(n)" : nil
@@ -364,6 +409,8 @@ final class FlowBridge {
 
   init(messenger: FlutterBinaryMessenger) {
     channel = FlutterMethodChannel(name: "covey/flow", binaryMessenger: messenger)
+    let capsule = FlutterMethodChannel(name: "covey/flow/capsule", binaryMessenger: messenger)
+    panel.onAction = { capsule.invokeMethod($0, arguments: nil) }
     channel.setMethodCallHandler { [weak self] call, result in
       self?.handle(call, result)
     }
@@ -462,7 +509,7 @@ final class FlowBridge {
       status.update(args)
       result(nil)
     case "show":
-      panel.show()
+      panel.show(cancel: args["cancel"] as? String ?? "", done: args["done"] as? String ?? "")
       result(nil)
     case "update":
       panel.update(
@@ -568,10 +615,70 @@ final class FlowBridge {
   }
 }
 
+/// A round button on the capsule. It takes the click although its panel is
+/// never the key window, and shows that the pointer is over it.
+final class CapsuleButton: NSView {
+  var onClick: (() -> Void)?
+  var isEnabled = true { didSet { refresh() } }
+  private let filled: Bool
+  private let image = NSImageView()
+  private var over = false { didSet { refresh() } }
+
+  init(symbol: String, filled: Bool) {
+    self.filled = filled
+    super.init(frame: .zero)
+    wantsLayer = true
+    image.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+      .withSymbolConfiguration(.init(pointSize: 12, weight: .bold))
+    image.contentTintColor = filled ? .black : .white
+    image.autoresizingMask = [.width, .height]
+    addSubview(image)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    refresh()
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  private func refresh() {
+    let white: CGFloat = filled ? (over ? 1 : 0.9) : (over ? 0.32 : 0.16)
+    layer?.backgroundColor = NSColor.white.withAlphaComponent(white).cgColor
+    alphaValue = isEnabled ? 1 : 0.35
+  }
+
+  override func layout() {
+    super.layout()
+    image.frame = bounds
+    layer?.cornerRadius = bounds.height / 2
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    trackingAreas.forEach(removeTrackingArea)
+    addTrackingArea(
+      NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+  }
+
+  override func mouseEntered(with event: NSEvent) { over = true }
+  override func mouseExited(with event: NSEvent) { over = false }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+  override func mouseDown(with event: NSEvent) {}
+  override func mouseUp(with event: NSEvent) {
+    if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
+  }
+  override func accessibilityPerformPress() -> Bool {
+    guard isEnabled else { return false }
+    onClick?()
+    return true
+  }
+}
+
 /// A small capsule at the bottom of the screen (#355, #358): the voice as a
 /// living waveform, and the words once there are some. It floats above every
-/// app and every Space, takes no clicks and never becomes key — the text is
-/// for the app that has the focus. It starts as the waveform alone and
+/// app and every Space and never becomes key — the text is for the app that
+/// has the focus, and a click on one of its two buttons (#976: drop it, put it
+/// in) leaves the focus there too. It starts as the waveform alone and
 /// widens when words arrive; it rises in and sinks out.
 final class FlowPanel {
   private let panel: NSPanel
@@ -583,16 +690,24 @@ final class FlowPanel {
   private let wave = WaveView()
   private let label = NSTextField(wrappingLabelWithString: "")
   private let icon = NSImageView()
+  private let cancel = CapsuleButton(symbol: "xmark", filled: false)
+  private let done = CapsuleButton(symbol: "checkmark", filled: true)
 
-  private static let height: CGFloat = 44
-  private static let compactWidth: CGFloat = 166
-  private static let maxWidth: CGFloat = 560
+  /// A click on a button: `cancel` or `done`.
+  var onAction: ((String) -> Void)?
+
+  private static let height: CGFloat = 48
+  /// A button at either end, and the wave with its icon between them.
+  private static let button: CGFloat = 30
+  private static let edge: CGFloat = 9
+  private static let compactWidth: CGFloat = 2 * pad + lead + waveWidth
+  private static let maxWidth: CGFloat = 620
   private static let waveWidth: CGFloat = 92
   /// The target app's icon, left of the wave: where the text goes.
   private static let iconSide: CGFloat = 24
   private static let iconGap: CGFloat = 10
   private static var lead: CGFloat { iconSide + iconGap }
-  private static let pad: CGFloat = 20
+  private static let pad: CGFloat = edge + button + 14
   private static let gap: CGFloat = 12
   private static let maxLines = 5
   private static let font = NSFont.systemFont(ofSize: 14, weight: .medium)
@@ -608,11 +723,12 @@ final class FlowPanel {
     panel.isFloatingPanel = true
     panel.level = .statusBar
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-    panel.ignoresMouseEvents = true
     panel.hasShadow = true
     panel.backgroundColor = .clear
     panel.isOpaque = false
     panel.hidesOnDeactivate = false
+    cancel.onClick = { [weak self] in self?.onAction?("cancel") }
+    done.onClick = { [weak self] in self?.onAction?("done") }
 
     // Dark in light and dark mode alike, as the system's own HUDs are: the
     // capsule is an instrument, not a window.
@@ -649,6 +765,8 @@ final class FlowPanel {
       content.addSubview(icon)
       content.addSubview(wave)
       content.addSubview(label)
+      content.addSubview(cancel)
+      content.addSubview(done)
       g.contentView = content
       panel.contentView = g
       liquid = g
@@ -656,6 +774,8 @@ final class FlowPanel {
       glass.addSubview(icon)
       glass.addSubview(wave)
       glass.addSubview(label)
+      glass.addSubview(cancel)
+      glass.addSubview(done)
       panel.contentView = glass
     }
   }
@@ -718,6 +838,9 @@ final class FlowPanel {
         x: Self.pad + Self.lead + Self.waveWidth + Self.gap, y: (rect.height - size.height) / 2,
         width: size.width, height: size.height)
     }
+    let y = (Self.height - Self.button) / 2
+    cancel.frame = NSRect(x: Self.edge, y: y, width: Self.button, height: Self.button)
+    done.frame = NSRect(x: rect.width - Self.edge - Self.button, y: y, width: Self.button, height: Self.button)
     let radius = min(Self.height / 2, rect.height / 2)
     if radius != maskRadius {
       maskRadius = radius
@@ -746,7 +869,13 @@ final class FlowPanel {
     return image
   }
 
-  func show() {
+  func show(cancel cancelLabel: String, done doneLabel: String) {
+    for (button, name) in [(cancel, cancelLabel), (done, doneLabel)] {
+      button.toolTip = name
+      button.setAccessibilityLabel(name)
+    }
+    done.isEnabled = true
+    panel.ignoresMouseEvents = false
     icon.image = NSWorkspace.shared.frontmostApplication?.icon
     text = ""
     label.stringValue = ""
@@ -772,6 +901,9 @@ final class FlowPanel {
 
   func update(text newText: String, level: Double, busy: Bool) {
     wave.busy = busy
+    // Loading, or being cleaned up: there is nothing to put in yet, or it is
+    // on its way. Dropping it stays possible.
+    done.isEnabled = !busy
     wave.push(level)
     guard newText != text else { return }
     let wasEmpty = text.isEmpty
@@ -805,6 +937,7 @@ final class FlowPanel {
   }
 
   func hide() {
+    panel.ignoresMouseEvents = true
     bottom -= 12
     let rect = NSRect(x: panel.frame.minX, y: bottom, width: panel.frame.width, height: panel.frame.height)
     NSAnimationContext.runAnimationGroup({ ctx in
@@ -1791,5 +1924,197 @@ final class StreamDecoder {
     if let ch = pcm.floatChannelData?[0], pcm.frameLength > 0 {
       out.append(contentsOf: UnsafeBufferPointer(start: ch, count: Int(pcm.frameLength)))
     }
+  }
+}
+
+/// A panel that takes the keyboard without bringing its app forward.
+final class CornerPanelWindow: NSPanel {
+  /// Only while a conversation is open: a click on a bird alone leaves the
+  /// keyboard where it is.
+  var takesKeys = false
+  override var canBecomeKey: Bool { takesKeys }
+  override var canBecomeMain: Bool { false }
+}
+
+/// The birds in a corner of the screen (#913): a clear panel above other
+/// windows, drawn by a Flutter engine of its own (`cornerMain`). It lives
+/// apart from the app's window, which may be closed meanwhile, and carries no
+/// plugins. The engine starts when the birds are switched on and ends with
+/// them; the connection it speaks through stays in this process.
+final class CornerBirds: NSObject {
+  private let app: FlutterMethodChannel
+  /// Brings the app forward, for "open in covey".
+  private let activate: () -> Void
+  private var engine: FlutterEngine?
+  private var panel: CornerPanelWindow?
+  private var channel: FlutterMethodChannel?
+  private var config: [String: Any]?
+  private var size = NSSize.zero
+  /// Where the panel and the pointer were when a drag began.
+  private var grip: (origin: NSPoint, pointer: NSPoint)?
+
+  private static let cornerKey = "covey.corner"
+  /// `left`, `top` or both; right below unless it was dragged elsewhere.
+  private var left = UserDefaults.standard.string(forKey: CornerBirds.cornerKey)?.contains("left") ?? false
+  private var top = UserDefaults.standard.string(forKey: CornerBirds.cornerKey)?.contains("top") ?? false
+
+  init(messenger: FlutterBinaryMessenger, activate: @escaping () -> Void) {
+    app = FlutterMethodChannel(name: "covey/corner", binaryMessenger: messenger)
+    self.activate = activate
+    super.init()
+    app.setMethodCallHandler { [weak self] call, result in
+      switch call.method {
+      case "show":
+        self?.show(call.arguments as? [String: Any] ?? [:])
+        result(nil)
+      case "hide":
+        self?.hide()
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(place), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+  }
+
+  private func show(_ next: [String: Any]) {
+    config = next
+    if engine != nil {
+      channel?.invokeMethod("config", arguments: next)
+      return
+    }
+    let engine = FlutterEngine(name: "corner", project: nil, allowHeadlessExecution: true)
+    let controller = FlutterViewController(engine: engine, nibName: nil, bundle: nil)
+    controller.backgroundColor = .clear
+    // The panel is hardly ever the key window, and the birds answer the pointer
+    // all the same.
+    controller.mouseTrackingMode = .always
+    let channel = FlutterMethodChannel(name: "covey/corner-panel", binaryMessenger: engine.binaryMessenger)
+    channel.setMethodCallHandler { [weak self] call, result in self?.handle(call, result) }
+
+    let panel = CornerPanelWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 1, height: 1), styleMask: [.nonactivatingPanel, .borderless],
+      backing: .buffered, defer: false)
+    panel.isFloatingPanel = true
+    panel.level = .floating
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+    panel.hidesOnDeactivate = false
+    panel.isReleasedWhenClosed = false
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    // The birds and the conversation draw their own.
+    panel.hasShadow = false
+    panel.animationBehavior = .none
+
+    self.engine = engine
+    self.channel = channel
+    self.panel = panel
+    // Before the view appears, which would start the app's own `main`.
+    engine.run(withEntrypoint: "cornerMain")
+    panel.contentViewController = controller
+  }
+
+  private func hide() {
+    config = nil
+    grip = nil
+    channel?.setMethodCallHandler(nil)
+    channel = nil
+    panel?.orderOut(nil)
+    panel?.contentViewController = nil
+    panel = nil
+    engine?.shutDownEngine()
+    engine = nil
+    size = .zero
+  }
+
+  private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
+    switch call.method {
+    case "config":
+      result(config)
+    case "corner":
+      result(["left": left, "top": top])
+    case "size":
+      let args = call.arguments as? [String: Double] ?? [:]
+      size = NSSize(width: args["width"] ?? 0, height: args["height"] ?? 0)
+      place()
+      result(nil)
+    case "drag":
+      // Moved from here and not with performDrag: that takes the button's
+      // release for itself, and Flutter, which never hears of it, then takes no
+      // further click.
+      drag(call.arguments as? String ?? "")
+      result(nil)
+    case "focus":
+      focus(call.arguments as? Bool == true)
+      result(nil)
+    case "open":
+      activate()
+      app.invokeMethod("open", arguments: call.arguments)
+      result(nil)
+    case "read":
+      app.invokeMethod("read", arguments: nil)
+      result(nil)
+    case "off":
+      result(nil)
+      // The app writes it down and answers with `hide`, which ends the engine
+      // this call came from: not from inside its own message.
+      DispatchQueue.main.async { self.app.invokeMethod("off", arguments: nil) }
+    case "browse":
+      // A link an agent wrote: the web and nothing else.
+      guard let url = URL(string: call.arguments as? String ?? ""), ["https", "http"].contains(url.scheme?.lowercased())
+      else { return result(false) }
+      result(NSWorkspace.shared.open(url))
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  /// Puts the panel into its corner, at its size.
+  @objc private func place() {
+    guard let panel, grip == nil else { return }
+    guard size.width > 0, size.height > 0 else { return panel.orderOut(nil) }
+    guard let area = (panel.isVisible ? panel.screen : nil)?.visibleFrame ?? NSScreen.main?.visibleFrame else { return }
+    let origin = NSPoint(
+      x: left ? area.minX : area.maxX - size.width, y: top ? area.maxY - size.height : area.minY)
+    panel.setFrame(NSRect(origin: origin, size: size), display: true)
+    if !panel.isVisible { panel.orderFrontRegardless() }
+  }
+
+  private func focus(_ on: Bool) {
+    guard let panel else { return }
+    panel.takesKeys = on
+    if on { return panel.makeKey() }
+    guard panel.isKeyWindow else { return }
+    // Taken away and put back, the keyboard goes to the window in front.
+    panel.orderOut(nil)
+    panel.orderFrontRegardless()
+  }
+
+  private func drag(_ phase: String) {
+    guard let panel else { return }
+    let pointer = NSEvent.mouseLocation
+    switch phase {
+    case "start":
+      grip = (panel.frame.origin, pointer)
+    case "move":
+      guard let grip else { return }
+      panel.setFrameOrigin(
+        NSPoint(x: grip.origin.x + pointer.x - grip.pointer.x, y: grip.origin.y + pointer.y - grip.pointer.y))
+    default:
+      guard grip != nil else { return }
+      grip = nil
+      settle()
+    }
+  }
+
+  /// Let go, it goes to the corner it is nearest to.
+  private func settle() {
+    guard let panel, let area = panel.screen?.visibleFrame else { return }
+    left = panel.frame.midX < area.midX
+    top = panel.frame.midY > area.midY
+    UserDefaults.standard.set([left ? "left" : "right", top ? "top" : "bottom"].joined(separator: " "), forKey: Self.cornerKey)
+    channel?.invokeMethod("corner", arguments: ["left": left, "top": top])
+    place()
   }
 }

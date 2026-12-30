@@ -7,6 +7,9 @@ description: 'Every push to main rolls covey out onto a target host: the one-off
 Every push to `main` rolls covey out onto a target host automatically. This
 runbook describes the one-off setup and what happens in ongoing operation.
 
+> This rolls out covey itself. To roll out agents and settings from a
+> repository see [Run covey from a repository](agents-repository.md).
+
 > For trying things out locally without CI see
 > [`quickstart-docker.md`](../getting-started/quickstart.md) instead.
 
@@ -443,7 +446,9 @@ Two consequences follow, and both are worth knowing before tuning anything:
 
 The built-in tool scope of a run, comma-separated; empty = the default. The
 default deliberately carries only what a covey agent uses — file, shell, search,
-web and task tools. The runtime's full built-in set costs 20.811 prompt tokens,
+web and task tools; an agent with a browser goes without the web tools, because
+it looks things up in the browser ([Browser](../integrations/browser.md)). A
+list set here is taken as it is. The runtime's full built-in set costs 20.811 prompt tokens,
 the default 11.045.
 
 The list decides not only what a run **may** use but what **exists** for it at
@@ -538,7 +543,11 @@ A nonempty policy requires an HTTPS issuer, client ID, exact lowercase
 domains and groups. Invalid configuration stops startup. The signed ID
 token must include an email, a boolean `email_verified` set to true and
 a `groups` array containing at least one exact match. Configure the IdP
-to supply these claims in the ID token. By default, group membership only controls admission.
+to supply these claims in the ID token. The server requests the existing
+`openid`, `email` and `profile` scopes. Providers may need a claim mapping
+to emit `groups` with these scopes. Group values can be names, paths or
+opaque IDs. They are compared as exact, case-sensitive strings. By default,
+group membership only controls admission.
 The organisation still has to verify ownership of the email domain.
 
 To manage seat roles, first enable mandatory SSO with a linked organisation

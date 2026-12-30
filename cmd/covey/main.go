@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -23,6 +24,7 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/term"
 
+	"covey/internal/access"
 	"covey/internal/accounts"
 	"covey/internal/agents"
 	"covey/internal/audit"
@@ -30,7 +32,9 @@ import (
 	"covey/internal/buildinfo"
 	"covey/internal/chat"
 	"covey/internal/config"
+	"covey/internal/connect"
 	"covey/internal/db"
+	"covey/internal/details"
 	"covey/internal/dream"
 	"covey/internal/egress"
 	"covey/internal/engines"
@@ -40,17 +44,24 @@ import (
 	identbuiltin "covey/internal/identity/builtin"
 	"covey/internal/llm"
 	"covey/internal/mail"
+	"covey/internal/mailbox"
 	"covey/internal/marketplace"
 	"covey/internal/memory"
+	"covey/internal/messenger"
 	"covey/internal/netguard"
+	"covey/internal/notice"
 	"covey/internal/notify"
 	"covey/internal/observability"
 	"covey/internal/orchestrator"
 	"covey/internal/org"
+	"covey/internal/orgrepo"
 	"covey/internal/push"
 	"covey/internal/reqlog"
 	"covey/internal/speech"
+	"covey/internal/wallet"
+	"covey/internal/workspace"
 
+	"covey/installer"
 	reqlogstore "covey/internal/reqlog/store"
 	"covey/internal/runner"
 	runnerstore "covey/internal/runner/store"
@@ -59,6 +70,7 @@ import (
 	secbuiltin "covey/internal/secrets/builtin"
 	"covey/internal/secrets/sealbox"
 	"covey/internal/settings"
+	"covey/internal/signin"
 	"covey/internal/skills"
 	"covey/internal/sso"
 	targetstore "covey/internal/target/store"
@@ -113,6 +125,22 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	// config validate|plan|apply|export work on a directory and an instance's
+	// API; only config lint further down reads the database.
+	case "config":
+		if isOrgConfig(os.Args[2:]) {
+			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+			err := runOrgConfig(ctx, os.Args[2:], os.Stdin, os.Stdout)
+			stop()
+			if errors.Is(err, errPlanChanges) {
+				os.Exit(2)
+			}
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
+		}
 	case "version", "--version", "-v":
 		fmt.Println("covey " + buildinfo.String())
 		// covey is a network service under AGPL-3.0: whoever offers a modified
@@ -177,6 +205,8 @@ func usage() {
   covey serve             start API + orchestrator + admin UI
   covey egress-proxy      egress allowlist proxy (network isolation mode, in the container)
   covey config lint       check agent configs for known pitfalls (changes nothing)
+  covey config validate|plan|apply|export <dir>
+                          build the organisation from a directory, or write it into one
   covey plugin lint <f>   check a target-system plugin file (manifest or MCP config)
   covey style stats|check measure texts, or check one against a TONE.md profile
   covey skills validate   check skill directories or zips against the Agent Skills format
@@ -232,7 +262,7 @@ func runBootstrap(ctx context.Context, cfg config.Config, log *slog.Logger) erro
 
 	// Organization.
 	var orgID uuid.UUID
-	err = pool.QueryRow(ctx, "SELECT id FROM organizations LIMIT 1").Scan(&orgID)
+	err = pool.QueryRow(ctx, "SELECT id FROM organizations WHERE personal_account_id IS NULL ORDER BY created_at LIMIT 1").Scan(&orgID)
 	if err != nil {
 		orgID = uuid.New()
 		if _, err := pool.Exec(ctx, "INSERT INTO organizations (id, name) VALUES ($1,$2)",
@@ -256,7 +286,8 @@ func runBootstrap(ctx context.Context, cfg config.Config, log *slog.Logger) erro
 		log.Warn("bootstrap: COVEY_ADMIN_PASSWORD not set — using the well-known default password 'covey-admin'. Change it before any non-local use (set COVEY_ADMIN_PASSWORD or change the password in the UI).")
 	}
 	var adminID uuid.UUID
-	err = pool.QueryRow(ctx, "SELECT id FROM humans WHERE email=$1", adminEmail).Scan(&adminID)
+	err = pool.QueryRow(ctx, `SELECT h.id FROM humans h JOIN organizations o ON o.id = h.org_id
+		WHERE h.email=$1 AND o.personal_account_id IS NULL ORDER BY h.org_id = $2 DESC LIMIT 1`, adminEmail, orgID).Scan(&adminID)
 	if err != nil {
 		// No human with the bootstrap e-mail. If an org admin already
 		// exists (renamed or created under a different address), NO new one is
@@ -347,14 +378,7 @@ func runBootstrap(ctx context.Context, cfg config.Config, log *slog.Logger) erro
 		return err
 	}
 	if len(existing) == 0 {
-		defaults := []guardrails.Rule{
-			{OrgID: orgID, ScopeLevel: "global", RuleType: guardrails.RuleRequireApproval,
-				Pattern: "zammad:reply_external"}, // external replies only with approval
-			{OrgID: orgID, ScopeLevel: "global", RuleType: guardrails.RuleDenySystem,
-				Pattern: "hr*"}, // HR systems are off limits for agents
-			{OrgID: orgID, ScopeLevel: "global", RuleType: guardrails.RuleDenyAction,
-				Pattern: "*:delete*"}, // destructive actions are hard-denied
-		}
+		defaults := guardrails.Defaults(orgID)
 		for _, r := range defaults {
 			if _, err := rails.Create(ctx, r); err != nil {
 				return err
@@ -932,6 +956,23 @@ func runServe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return err
 	}
 	settingsStore := settings.New(pool, box)
+	// What people keep about themselves for the agents that work for them (#962).
+	detailStore := details.New(pool, box)
+	// The Google and Microsoft accounts they connected (#985).
+	connections := connect.New(pool, box, func(ctx context.Context, provider string) (connect.Client, error) {
+		id, secret, tenant, err := settingsStore.ConnectClient(ctx, provider)
+		return connect.Client{ID: id, Secret: secret, Tenant: tenant}, err
+	})
+	// What agents may spend, and the cards for it (#983).
+	cards, err := wallet.NewProvider(cfg.CardProvider)
+	if err != nil {
+		return err
+	}
+	if cards != nil && cards.Name() == "trial" {
+		log.Warn("card provider: trial — agents get test cards that pay nowhere")
+	}
+	wallets := wallet.New(pool, cards)
+	mailboxes := mailbox.New(pool)
 	// What the platform tells a person who is not looking at the tab (#169).
 	notifyStore := notify.New(pool).WithSettings(settingsStore)
 
@@ -990,6 +1031,10 @@ func runServe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 
 	// Egress enforcement can only be enforced with real network isolation (docker).
 	egressEnforced := cfg.EgressEnforced()
+	egressBase := cfg.EgressAllow
+	if !egressEnforced {
+		egressBase = []string{egress.MatchAll}
+	}
 
 	if cfg.SandboxProvider != "docker" {
 		return fmt.Errorf("sandbox provider %q: only 'docker' is implemented", cfg.SandboxProvider)
@@ -1232,6 +1277,8 @@ func runServe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return rn.LogLevel
 	}
 	runnerPool.Capabilities = runnerStore.Capabilities
+	runnerPool.Personal = runnerStore.IsPersonal
+	runnerPool.Placement = runnerStore.Placement(access.NewStore(pool))
 	// An update that failed against a running sandbox stays on the runner row
 	// as a wish; the pool picks it up once the host carries nothing anymore,
 	// and strikes it once it is fulfilled.
@@ -1244,6 +1291,9 @@ func runServe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		}
 	}
 	runnerPool.RunnerDownloadBase = cfg.RunnerDownloadBase
+	// Without being asked: a host that carries nothing follows the server.
+	runnerPool.AutoUpdate = runnerStore.AutoUpdate
+	runnerPool.AutoTarget = runner.AutoTarget(installer.VersionFuerRelease(buildinfo.Get().Version), cfg.RunnerDownloadBase)
 	// How a host is called right now — for the line in the recording that says
 	// where a run happened.
 	runnerPool.RunnerLabel = func(ctx context.Context, runnerID uuid.UUID) string {
@@ -1307,7 +1357,7 @@ func runServe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 				// as its only way out. The proxy fetches the allowlist from the
 				// control plane and no longer from Postgres — it is an
 				// enforcement point, not a database client.
-				docker.UseHardEgress(cfg.PublicURL, runnerToken, cfg.EgressAllow, runner.DefaultEgressProxyImage)
+				docker.UseHardEgress(cfg.PublicURL, runnerToken, cfg.EgressAllow, cfg.EgressProxyImage)
 			default:
 				docker.EgressProxyURL = proxyURL
 			}
@@ -1325,7 +1375,7 @@ func runServe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 
 	if egressEnforced && cfg.EgressIsolation == "network" {
-		log.Info("egress enforcement: hard network isolation active", "proxy-image", runner.DefaultEgressProxyImage)
+		log.Info("egress enforcement: hard network isolation active", "proxy-image", cmp.Or(cfg.EgressProxyImage, runner.DefaultEgressProxyImage))
 	}
 
 	// Clear away the egress objects of earlier versions: the segment carries
@@ -1416,10 +1466,12 @@ func runServe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 
 	wsURL := strings.Replace(cfg.PublicURL, "http", "ws", 1) + "/api/daemon/ws"
+	workspaces := &workspace.Store{Pool: pool, Settings: settingsStore, Agents: registry, Stages: backlogStore, Chat: chat.New(pool), Log: log}
 	orch := orchestrator.New(orchestrator.Options{
-		Platform: platform,
-		Pool:     pool, Registry: registry, Backlog: backlogStore, Obs: obs,
-		Rails: rails, Secrets: secretStore, Identity: idp, Memory: mem,
+		Workspaces: workspaces,
+		Platform:   platform,
+		Pool:       pool, Registry: registry, Backlog: backlogStore, Obs: obs,
+		Rails: rails, Secrets: secretStore, Details: detailStore, Connect: connections, Wallets: wallets, Mailboxes: mailboxes, Notices: notice.New(pool), Identity: idp, Memory: mem,
 		GitHubApp: gitHubApp,
 		Chat:      chat.New(pool), Org: org.NewStore(pool),
 		Runtimes:   runtimeStore,
@@ -1446,6 +1498,7 @@ func runServe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		TidyEntriesAbove: cfg.TidyHomeAboveEntries,
 		Blobs:            blobs,
 		RuntimeTools:     cfg.RuntimeTools,
+		EgressBase:       egressBase,
 		Notify:           notifyStore,
 		Log:              log,
 	})
@@ -1526,14 +1579,18 @@ func runServe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		pushEnv.Credentials = string(raw)
 	}
 	pushes := &push.Provider{Settings: settingsStore, Env: pushEnv, Log: log}
+	messengers := messenger.New(pool, settingsStore.TelegramToken, log)
+	ssoService := &sso.Service{Pool: pool, Box: box, LoginPolicy: loginPolicy}
 	srv := &httpapi.Server{
-		BaseCtx: ctx,
-		Speech:  speechSet,
-		Push:    pushes,
-		Audit:   auditStore,
-		Pool:    pool, Registry: registry, Backlog: backlogStore, Obs: obs,
+		Repos:      &orgrepo.Store{Pool: pool, Box: box},
+		BaseCtx:    ctx,
+		Workspaces: workspaces,
+		Speech:     speechSet,
+		Push:       pushes,
+		Audit:      auditStore,
+		Pool:       pool, Registry: registry, Backlog: backlogStore, Obs: obs,
 		Chat:  chat.New(pool),
-		Rails: rails, Secrets: secretStore, Runtimes: runtimeStore, Identity: idp, Memory: mem, Dreams: dreams,
+		Rails: rails, Secrets: secretStore, Details: detailStore, Connect: connections, Wallets: wallets, Mailboxes: mailboxes, Notices: notice.New(pool), Runtimes: runtimeStore, Identity: idp, Memory: mem, Dreams: dreams,
 		Org: org.NewStore(pool), Targets: targets, Templates: templateStore,
 		Marketplace: func() *marketplace.Client {
 			m := marketplace.New(cfg.MarketplaceURL)
@@ -1554,12 +1611,15 @@ func runServe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		WebhookSecrets:   cfg.WebhookSecrets,
 		UnsignedWebhooks: cfg.UnsignedWebhooks,
 		TeamsApp:         teamsApp,
+		Messengers:       messengers,
 		TeamsUser:        teamsUser,
 		GitHubApp:        gitHubApp,
 		// Single sign-on per organisation (#723): configured by each
 		// organisation in the interface; nothing to set on the server.
-		AuthMode:       authMode,
-		SSO:            &sso.Service{Pool: pool, Box: box, LoginPolicy: loginPolicy},
+		AuthMode: authMode,
+		SSO:      ssoService,
+		Signin: &signin.Service{Pool: pool, Box: box, Settings: settingsStore,
+			SSORequired: ssoService.PasswordRefused},
 		SessionTTL:     cfg.SessionTTL,
 		SiteURL:        cfg.SiteURL,
 		CookieSecure:   cfg.CookieSecure,
@@ -1603,6 +1663,7 @@ func runServe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}()
 	// The workflows' clock: limits, waits, steps that found someone.
 	go workflows.Run(ctx, 30*time.Second)
+	go orch.CloseCards(ctx)
 
 	// The agents' night rest: once a night each of them tidies up its wiki. The
 	// credential comes per agent from the organization — without one there is
@@ -1613,10 +1674,26 @@ func runServe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 			if err != nil {
 				return nil, false
 			}
-			p, err := llm.Resolve(ctx, secretStore, runtimeStore, a.OrgID)
+			p, err := workspaces.Resolve(ctx, a.OrgID, func() (llm.Provider, error) {
+				return llm.Resolve(ctx, secretStore, runtimeStore, a.OrgID)
+			})
 			return p, err == nil
 		}, log)
 	}
+	// Seats of operators whose hour in a personal workspace is over (#948).
+	go func() {
+		for t := time.NewTicker(10 * time.Minute); ; {
+			if err := workspaces.Sweep(ctx); err != nil && ctx.Err() == nil {
+				log.Warn("expired workspace seats not removed", "err", err)
+			}
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return
+			case <-t.C:
+			}
+		}
+	}()
 	// The notification mails (#169). One loop, one pass a minute: what is due
 	// goes out, what has resolved itself in the meantime does not.
 	//
@@ -1630,6 +1707,9 @@ func runServe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	// Push notifications (#379): through FCM with the app's account, or
 	// through the relay that holds one. The notifier asks each round.
 	go (&push.Notifier{Pool: pool, Source: pushes, Log: log}).Run(ctx)
+	// Telegram (#987): what people write there, and what agents answer.
+	messengers.Host = srv.MessengerHost()
+	go messengers.Run(ctx)
 	// Was ein Neustart mitten in einer Triage unterbrochen hat: Eine
 	// angenommene Chat-Nachricht ohne Entscheidung bekommt sie jetzt nach.
 	// Einmal beim Hochfahren, nicht in einer Schleife — der gewöhnliche Weg

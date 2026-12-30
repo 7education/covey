@@ -54,7 +54,7 @@ Both models detect the language themselves. Beside the speech model the instance
 
 ## Voice provider
 
-A call speaks an agent's replies through the organisation's voice provider, the one source of covey's voices: any OpenAI-compatible speech server (`/v1/audio/speech`, and `/v1/audio/transcriptions` if recognition is wanted there). Set it under **Administration → Voice provider**: base URL, default model and voice, and the key, which is kept as the organisation secret `voice_provider_key` and never shown again. **Test** has the provider speak one sentence with the saved settings and says whether it worked; no audio is kept. An organisation that already holds an educa AI token for its engine (`educa_seat_token` or `educa_api_token`) speaks through educa AI without this setting, at `COVEY_EDUCA_BASE_URL` in the control plane's environment or the hosted `https://api.educaai.de`. Without either, and while the provider cannot be reached, the Mac speaks with its own synthesis and the call says so. The apps never reach the provider; the control plane asks it for them, 30 requests a minute per seat. Recognising calls at the provider is a separate switch, off by default: turned on, the audio of each turn leaves the device for that server.
+A call speaks an agent's replies through the organisation's voice provider, the one source of covey's voices: any OpenAI-compatible speech server (`/v1/audio/speech`, and `/v1/audio/transcriptions` if recognition is wanted there). Set it under **Administration → Voice provider**: base URL, default model and voice, and the key, which is kept as the organisation secret `voice_provider_key` and never shown again. **Test** has the provider speak one sentence with the saved settings and says whether it worked; no audio is kept. An organisation that already holds a Seven AI token for its engine (`educa_seat_token` or `educa_api_token`) speaks through Seven AI without this setting, at `COVEY_EDUCA_BASE_URL` in the control plane's environment or the hosted `https://api.educaai.de`. Without either, and while the provider cannot be reached, the Mac speaks with its own synthesis and the call says so. The apps never reach the provider; the control plane asks it for them, 30 requests a minute per seat. Recognising calls at the provider is a separate switch, off by default: turned on, the audio of each turn leaves the device for that server.
 
 ## Push notifications
 
@@ -68,13 +68,56 @@ Google delivers to the app only for whoever holds a service account of the app's
 
 For an installation configured as code, the environment gives the defaults, and a value set on the page wins: `COVEY_FCM_CREDENTIALS_FILE` (the service account's JSON), `COVEY_PUSH_RELAY` (the relay; `off` switches push off unless there is an account), `COVEY_PUSH_RELAY_ACCEPT=true` (relay for others). The same keys are settings (`push.mode`, `push.relay_url`, `push.relay_accept`, `push.fcm_credentials`) and can be set with `covey settings`. While nobody has chosen a mode, a service account (from the file or uploaded on the page) means direct, and an instance whose relay is its own `COVEY_PUBLIC_URL` sends directly instead of to itself. A relay address that is the instance's own is refused, and the page and `covey doctor` say when push cannot work as configured.
 
-By default a notification says only who did what ("Bea has a question"), in the device's language, and nothing of the content leaves the instance: what travels is the device's token, the agent's name and the kind of event, the unread count, the agent's id and the chosen sound. Under **Administration → Organization**, tab **Profile**, card **Push notifications**, an organisation can include the first line of what was said. It then passes through Google, Apple and, where used, the relay.
+By default a notification says only who did what ("Bea has a question"), in the device's language, and nothing of the content leaves the instance: what travels is the device's token, the agent's name and the kind of event, the unread count, the agent's id and the chosen sound. Under **Administration → Settings**, tab **Profile**, card **Push notifications**, an organisation can include the first line of what was said. It then passes through Google, Apple and, where used, the relay.
+
+## Personal workspaces
+
+Every account has a workspace of its own beside its organisations, with an assistant and room for three agents. You pay for the models, so it starts with a limit of $0 and nothing runs until you decide otherwise. Under **Platform → Workspaces**:
+
+- Under **Model access → Service**, choose an Anthropic API key, a compatible service or a Claude subscription. **Personal Claude subscription** opens only the workspace of the person who saved the token.
+- If Anthropic has explicitly authorised shared use, choose **Shared Claude subscription**, enter the token for that purpose and click **Save**. All personal workspaces then reach the model through covey. The token stays on the server. An existing personal token is never copied over automatically. Click **Remove** to end shared access.
+- **Limit per person**, in dollars a month, for everybody and, where needed, for one person. When it is used up, that person's agents wait until the first of the month.
+- **Limit for everybody together:** what all workspaces without a limit of their own may use in a month. When it is reached, their agents wait until the first of the month; whoever has a limit of their own goes on. What deleted accounts used stays counted. Empty, which is the default, there is no such limit.
+- **Number of agents** for one person; without one, three apply.
+- **Upgrade requests:** an e-mail address. With one, every workspace has an *Upgrade* button that mails you what the person needs, once a week at most. You answer and set the limit and the number of agents. Empty, which is the default, there is no button.
+- **The switch** that takes workspaces away for the installation. What is in them is kept.
+
+You see the consumption and the number of agents, not the content. *Look in* is for emergencies: it asks for a reason, opens the workspace for an hour, to read, and tells the person.
+
+The agents of a workspace reach the public internet and no private addresses. At the cooperative egress level that binds only programs that use the proxy, so choose the hard level before you offer workspaces to people you do not trust (see [Egress isolation](#egress-isolation)).
+
+### Letting anybody register
+
+An installation takes no registrations until you say so. With `signup.mode` on `open`, under **Platform → Settings**, anybody can create an account, in the browser and in the app; with `waitlist` they need a code. Whoever registers confirms their address and gets a personal workspace, no organisation. The mode can only be changed after a test mail has gone through (see [Mail](mail.md)).
+
+Before you open it: set the limit per person and the limit for everybody together, since every new account may spend the first and only the second bounds the sum, and choose the hard egress level.
+
+### Inviting people into an organisation
+
+Under **Administration → Members**, *Invite* mails somebody a link into the organisation, with the role you choose. The person signs in or creates an account and accepts; until then they have no access. The link is valid for seven days and works once. Open invitations stand below the members, where you send them again or withdraw them. Whoever signs in with the invited address finds the invitation without the link too, in the browser and in the app's settings.
+
+This needs [mail](mail.md) and `site.url`. Where `signup.mode` is `off`, only somebody who already has an account can accept; for everybody else there is *Add person*.
+
+### Signing in with Apple and Google
+
+Off until you register covey with the provider and enter what it gives you under **Platform → Settings**. The page shows the redirect address to enter there. `site.url` has to be set, and Apple takes only https and no `localhost`.
+
+- **Apple** (needs the Apple Developer Program): an App ID with *Sign in with Apple*, a Services ID that belongs to it, with your domain and the redirect address, and a key with *Sign in with Apple*. You enter the Services ID, the team ID, the key ID and the content of the `.p8` file, which Apple lets you download once. For mail to people who hide their address, register covey's sender address there under *Sign in with Apple for Email Communication*.
+- **Google:** an OAuth client of the type *web application* in the Google Cloud console. It may be the one people connect their accounts with; then add this redirect address to it.
+
+Who gets in:
+
+- Whoever has an account connects Apple or Google in their profile and signs in with it from then on. Where the provider runs the mailbox itself (iCloud, Gmail, Google Workspace), an account with the same address is found without that step. System administrators always connect it themselves.
+- Nobody new gets in unless `signup.mode` is `open`. With `waitlist` the registration by code stays the only way.
+- An address whose organisation requires single sign-on keeps signing in there.
+- The app offers the same providers on its first screen, with nothing further to set up: it opens the instance's sign-in in a window of the system or in the browser and receives an API key of its own, listed under **Profile & Settings** and revocable there.
+- When somebody disconnects Apple or deletes their account, covey revokes the sign-in at Apple.
 
 ## HTTPS
 
 A reverse proxy in front, TLS terminated there, `COVEY_PUBLIC_URL` and `COVEY_SITE_URL` set accordingly. The secure cookie then switches itself on. For the database, `sslmode=require` or higher.
 
-URLs an organisation configures — a target system's base URL, an MCP server, the voice provider — are fetched by the control plane, and it refuses loopback, link-local and multicast destinations for them, checked at the moment of connecting. Private ranges stay reachable for a self-hosted target in the company network. A target that genuinely runs on the same host, such as a local demo double, is allowed with `COVEY_OUTBOUND_ALLOW` (addresses or CIDRs, comma-separated).
+URLs an organisation configures — a target system's base URL, an MCP server, the voice provider — are fetched by the control plane, and it refuses loopback, link-local and multicast destinations for them, checked at the moment of connecting. If the control plane goes out through an HTTP proxy of its own (`HTTPS_PROXY`), the destination is checked before the proxy is asked; a name only the proxy can resolve is left to the proxy. Private ranges stay reachable for a self-hosted target in the company network. A target that genuinely runs on the same host, such as a local demo double, is allowed with `COVEY_OUTBOUND_ALLOW` (addresses or CIDRs, comma-separated).
 
 ## Egress isolation
 
@@ -83,7 +126,9 @@ On by default with the docker provider: a sandbox reaches only the hosts on its 
 Two levels, and only the second one stops exfiltration.
 
 - **Cooperative** (`COVEY_EGRESS_ISOLATION=proxy`, the default): the sandbox is *told* to use a proxy that enforces the allowlist (`HTTP_PROXY`/`HTTPS_PROXY`). Tools that honour the variables stay on the list. Nothing prevents a direct connection: an agent — or code it runs — that opens a socket to an address of its choosing gets out, and the allowlist never sees it. This mode keeps well-behaved traffic in line; it **does not stop a sandbox from sending data elsewhere**.
-- **Hard** (`COVEY_EGRESS_ISOLATION=network`): the sandbox sits on an internal docker network without a route to the internet, and the proxy container is its only way out. A direct connection has nowhere to go. This is the mode to run when the allowlist is meant as a boundary. It needs a second image (`make egress-image`, `covey-egress:latest`).
+- **Hard** (`COVEY_EGRESS_ISOLATION=network`): the sandbox sits on an internal docker network without a route to the internet, and the proxy container is its only way out. A direct connection has nowhere to go. This is the mode to run when the allowlist is meant as a boundary. It needs `COVEY_PUBLIC_URL` over https and an image for the proxy container: `covey-egress:latest` (`make egress-image`), or whatever `COVEY_EGRESS_PROXY_IMAGE` names. Covey's own image serves, and `docker-compose.deploy.yml` uses it. The Compose files pass the variable on from the `.env`.
+
+Node programs ignore the proxy variables unless told otherwise, so every sandbox with a proxy also gets `NODE_USE_ENV_PROXY=1` (Node 22.21, 24.5 or later). The JVM has settings of its own. At the hard level a sandbox gets them for Gradle, wrapper included, in `GRADLE_OPTS`; an engine variable of that name replaces them. Maven and other Java programs have to be configured, or they reach nothing there.
 
 `covey doctor` says which of the two is in effect.
 
@@ -99,7 +144,7 @@ Upgrading an installation that ran with open egress: see [Upgrading](upgrade.md)
 
 A sandbox starts with every capability dropped, with `no-new-privileges` (a setuid binary in the image no longer leads to root) and with a limit of 4096 processes and threads, so one sandbox cannot exhaust the host's process table for the others. The workplace images run as the non-root user `agent` and need no capability. An image of your own has to do the same: one that starts as root and switches user, as many database images do, does not start as a sandbox. The services beside a sandbox are not restricted this way.
 
-A memory limit per sandbox is off by default. `COVEY_SANDBOX_MEMORY` sets one in docker's notation (`4g`, `512m`); a remote runner reads the variable on its own host.
+A memory limit per sandbox is off by default. `COVEY_SANDBOX_MEMORY` sets one in docker's notation (`4g`, `512m`); a remote runner reads the variable on its own host. The Compose installation (`docker-compose.deploy.yml`) sets `8g`, because there the sandboxes share the machine with the control plane and the database; `COVEY_SANDBOX_MEMORY=` with nothing behind it in the `.env` lifts the limit. The limit is per sandbox: leave room for as many as work at the same time.
 
 CPU is off by default as well, with two settings for two questions. `COVEY_SANDBOX_CPUS` is a ceiling in cores' worth of time (`2`, `1.5`, docker's `--cpus`), spread over every core and never more. `COVEY_SANDBOX_CPU_SHARES` is a weight against everything else on the host (docker's `--cpu-shares`; the default is 1024, lower yields). It changes nothing while there is CPU to spare, and only takes effect when the CPU is contended. On a host that also runs other services, the pair reads: a sandbox may use up to two cores, and it gives way first. A malformed value, or a ceiling above the host's core count, stops the process at startup. Like the memory limit, both apply to the sandbox, not to the services beside it.
 

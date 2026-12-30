@@ -1,4 +1,7 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useLooks } from "../look";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import AnsEnde from "./AnsEnde";
+import { useAmEnde } from "./amEnde";
 import { ErwaehnungsListe, useErwaehnung, type Kandidat } from "./Erwaehnung";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -19,13 +22,20 @@ import {
   type OrgChart,
   type Principal,
 } from "../api";
+import { gespraechName } from "./conversationName";
 import { Markdown } from "../components/Markdown";
 import { chatVoice, levelText } from "../pages/voices/occasions";
 import { Avatar } from "../components/person";
+import { federfarbe } from "../components/Gesicht";
 import { NavIcon } from "../components/navicons";
 import Kopf, { Stapel } from "./Kopf";
 import Vorschlag from "./Vorschlag";
 import Attachments, { attachmentLimit } from "./Attachments";
+import { AngabenDialog } from "./Angaben";
+import { KontoDialog } from "./Konten";
+import { hinweiseAus, NichtMehrMelden } from "./Hinweise";
+import { Refused } from "../components/Refused";
+import { ReportButton, ReportDialog, useBlocks, type ReportTarget } from "./Melden";
 
 /* A conversation with members (#440): a group, or a direct conversation
  * between two people. The direct conversation with an agent keeps its own
@@ -40,25 +50,24 @@ const uhr = (iso: string, lang: string) =>
   new Date(iso).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" });
 const tag = (iso: string) => new Date(iso).toDateString();
 
-/** The name a conversation goes by: its title, or the other member. */
-export function gespraechName(c: Pick<Conversation, "kind" | "title" | "members">, meId: string) {
-  if (c.kind === "group") return c.title || "…";
-  const anderer = c.members.find((m) => !(m.kind === "human" && m.id === meId));
-  return anderer?.name || "…";
-}
-
 export default function Gespraech({ id, me }: { id: string; me: Principal }) {
   const { t, i18n } = useTranslation();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [text, setText] = useState("");
   const [antwortAuf, setAntwortAuf] = useState<ConversationMessage | null>(null);
+  // A question for the reader's own details (#962).
+  const [konto, setKonto] = useState<ConversationMessage | null>(null);
+  const [angaben, setAngaben] = useState<ConversationMessage | null>(null);
+  const [gemeldet, setGemeldet] = useState<ReportTarget | null>(null);
+  const sperren = useBlocks();
   /* Files for the next message (#586). */
   const [dateien, setDateien] = useState<File[]>([]);
   const dateiwahl = useRef<HTMLInputElement>(null);
   const [mitgliederOffen, setMitgliederOffen] = useState(false);
-  const ende = useRef<HTMLDivElement>(null);
   const verlaufRef = useRef<HTMLDivElement>(null);
+  const inhaltRef = useRef<HTMLDivElement>(null);
+  const { weg, ansEnde } = useAmEnde(verlaufRef, inhaltRef);
   const [umbenennen, setUmbenennen] = useState(false);
   const [neuerTitel, setNeuerTitel] = useState("");
 
@@ -97,9 +106,20 @@ export default function Gespraech({ id, me }: { id: string; me: Principal }) {
       .then(() => qc.invalidateQueries({ queryKey: ["conversations"] }))
       .catch(() => {});
   }, [id, neueste, qc]);
-  useEffect(() => {
-    ende.current?.scrollIntoView?.({ block: "end" });
-  }, [nachrichten.length]);
+  /* An older page goes in above what is being read: the same distance to the
+     end is the same place. */
+  const vorAelteren = useRef<number | null>(null);
+  const seitenzahl = seiten.data?.pages.length ?? 0;
+  const aeltere = () => {
+    const el = verlaufRef.current;
+    vorAelteren.current = el ? el.scrollHeight - el.scrollTop : null;
+    void seiten.fetchNextPage();
+  };
+  useLayoutEffect(() => {
+    const el = verlaufRef.current;
+    if (el && vorAelteren.current !== null) el.scrollTop = el.scrollHeight - vorAelteren.current;
+    vorAelteren.current = null;
+  }, [seitenzahl]);
 
   const c = conv.data;
   const aktive = (c?.members ?? []).filter((m) => !m.left_at);
@@ -111,6 +131,9 @@ export default function Gespraech({ id, me }: { id: string; me: Principal }) {
      keeps warm; a conversation carries only names. */
   const chart = useQuery({ queryKey: ["org-chart"], queryFn: () => api<OrgChart>("/org/chart"), staleTime: 300_000 });
   const andererMensch = anderer?.kind === "human" ? chart.data?.humans.find((h) => h.id === anderer.id) : undefined;
+  /* The other person of a direct conversation is blocked (#1033): nothing is
+     written here until that is taken back. */
+  const gesperrt = !gruppe && anderer?.kind === "human" && sperren.has(anderer.id);
   const andererFoto = andererMensch ? photoUrl(andererMensch.id, andererMensch.photo_id) : undefined;
   const taufen = useMutation({
     mutationFn: (titel: string) => renameConversation(id, titel),
@@ -121,6 +144,17 @@ export default function Gespraech({ id, me }: { id: string; me: Principal }) {
     },
   });
   const vonMir = (m: ConversationMessage) => m.author_kind === "human" && m.author_id === me.ID;
+
+  /* The conversation is tinted by its agent's plumage, where exactly one
+     agent is in it. */
+  useLooks();
+  const agenten = aktive.filter((m) => m.kind === "agent");
+  const feder = agenten.length === 1 && agenten[0].slug ? federfarbe(agenten[0].slug) : undefined;
+  /* The photo at a person's message, from the org chart. */
+  const foto = (m: ConversationMessage) => {
+    const h = m.author_kind === "human" ? chart.data?.humans?.find((x) => x.id === m.author_id) : undefined;
+    return h ? photoUrl(h.id, h.photo_id) : undefined;
+  };
 
   /* "@" in a group: the other members, agents first — they are the ones a
      mention wakes. A person is addressed by first name. */
@@ -142,6 +176,7 @@ export default function Gespraech({ id, me }: { id: string; me: Principal }) {
   const senden = useMutation({
     mutationFn: () => postConversationMessage(id, text.trim(), antwortAuf?.id, dateien),
     onSuccess: () => {
+      ansEnde();
       setText("");
       setAntwortAuf(null);
       setDateien([]);
@@ -173,7 +208,7 @@ export default function Gespraech({ id, me }: { id: string; me: Principal }) {
   };
 
   return (
-    <div className="tm-thread">
+    <div className="tm-thread" style={feder ? ({ "--feder": feder } as CSSProperties) : undefined}>
       <Kopf
         verlauf={verlaufRef}
         zeichen={
@@ -191,7 +226,7 @@ export default function Gespraech({ id, me }: { id: string; me: Principal }) {
               </Stapel>
             </button>
           ) : anderer ? (
-            <Avatar name={anderer.name} human={anderer.kind === "human"} slug={anderer.slug} photo={andererFoto} size={42} />
+            <Avatar name={anderer.name} human={anderer.kind === "human"} slug={anderer.slug} photo={andererFoto} size={46} />
           ) : null
         }
         titel={
@@ -243,14 +278,25 @@ export default function Gespraech({ id, me }: { id: string; me: Principal }) {
             an: !!ich?.muted,
             onClick: () => stumm.mutate(!ich?.muted),
           },
+          ...(!gruppe && anderer?.kind === "human"
+            ? [{
+                icon: "block",
+                label: t(gesperrt ? "report.unblock" : "report.block"),
+                danger: !gesperrt,
+                onClick: () => sperren.change.mutate({ id: anderer.id, on: !gesperrt }),
+              }]
+            : []),
           ...(gruppe ? [{ icon: "logout", label: t("conversation.leave"), danger: true, onClick: () => gehen.mutate() }] : []),
         ]}
         unter={gruppe && mitgliederOffen && c ? <Mitglieder conv={c} me={me} /> : null}
       />
 
+      <Refused<unknown> of={[taufen, stumm, gehen, sperren.change]} className="tm-fehler" />
+
       <div className="tm-verlauf" ref={verlaufRef}>
+        <div className="tm-verlauf-inhalt" ref={inhaltRef}>
         {seiten.hasNextPage && (
-          <button className="btn sm tm-aelter" onClick={() => seiten.fetchNextPage()} disabled={seiten.isFetchingNextPage}>
+          <button className="btn sm tm-aelter" onClick={aeltere} disabled={seiten.isFetchingNextPage}>
             {t("conversation.older")}
           </button>
         )}
@@ -277,15 +323,15 @@ export default function Gespraech({ id, me }: { id: string; me: Principal }) {
             <Fragment key={m.id}>
               {neuerTag && <div className="tm-tag">{new Date(m.created_at).toLocaleDateString(i18n.language)}</div>}
               <article className={`tm-blase ${vonMir(m) ? "ich" : "er"} k-${m.kind === "text" ? "message" : m.kind}${folgt ? " folgt" : ""}`}>
-                {!vonMir(m) && (
-                  <span className="tm-blase-wer" aria-hidden="true">
-                    {!folgt && <Avatar name={m.author_name || "?"} human={m.author_kind === "human"} slug={autor?.slug} size={26} />}
-                  </span>
-                )}
+                <span className="tm-blase-wer" aria-hidden="true">
+                  {!folgt && (
+                    <Avatar name={m.author_name || "?"} human={m.author_kind === "human"} slug={autor?.slug} photo={foto(m)} size={36} />
+                  )}
+                </span>
                 <div className="tm-blase-inhalt">
                   {!folgt && (
                     <div className="tm-blase-kopf">
-                      {!vonMir(m) && <span className="tm-blase-name">{m.author_name}</span>}
+                      <span className="tm-blase-name">{m.author_name}</span>
                       {(m.kind === "question" || m.kind === "error") && (
                         <span className={`tm-blase-art a-${m.kind}`}>{t(`chat.kind.${m.kind}`)}</span>
                       )}
@@ -296,6 +342,14 @@ export default function Gespraech({ id, me }: { id: string; me: Principal }) {
                   {bezug && (
                     <p className="tm-bezug">
                       {t("conversation.replyingTo", { name: bezug.author_name || "" })}: {bezug.text.slice(0, 80)}
+                    </p>
+                  )}
+                  {m.blocked && (
+                    <p className="tm-leise tm-verborgen">
+                      {t("report.hidden")}{" "}
+                      <button className="linkish" onClick={() => sperren.change.mutate({ id: m.author_id!, on: false })}>
+                        {t("report.unblock")}
+                      </button>
                     </p>
                   )}
                   {m.kind === "config_proposal" && m.proposal ? (
@@ -314,12 +368,32 @@ export default function Gespraech({ id, me }: { id: string; me: Principal }) {
                       </div>
                     </details>
                   )}
+                  {m.kind === "question" && m.task_id && m.task_state === "blocked" && m.meta?.details && m.meta.details_for === me.ID && (
+                    <button className="btn primary sm" onClick={() => setAngaben(m)}>
+                      {t("details.enter")}
+                    </button>
+                  )}
+                  {m.kind === "question" && m.task_id && m.task_state === "blocked" && m.author_id && m.meta?.connect && m.meta.connect_for === me.ID && (
+                    <button className="btn primary sm" onClick={() => setKonto(m)}>
+                      {t("connect.button")}
+                    </button>
+                  )}
+                  {!gruppe && m.author_id && hinweiseAus(m.meta).length > 0 && (
+                    <NichtMehrMelden agentId={m.author_id} name={m.author_name ?? ""} liste={hinweiseAus(m.meta)} />
+                  )}
                   {gruppe && m.author_kind === "agent" && (
                     <button className="tm-antworten" onClick={() => setAntwortAuf(m)}>
                       {t("conversation.reply")}
                     </button>
                   )}
                 </div>
+                {!vonMir(m) && !m.blocked && m.author_kind !== "system" && (
+                  <ReportButton
+                    onClick={() =>
+                      setGemeldet({ conversation: id, message: m.id, name: m.author_name ?? "", human: m.author_kind === "human" })
+                    }
+                  />
+                )}
               </article>
             </Fragment>
           );
@@ -334,7 +408,8 @@ export default function Gespraech({ id, me }: { id: string; me: Principal }) {
             </div>
           </article>
         )}
-        <div ref={ende} />
+        </div>
+        <AnsEnde zeigen={weg} onClick={ansEnde} />
       </div>
 
       <div className="tm-eingabe">
@@ -344,7 +419,7 @@ export default function Gespraech({ id, me }: { id: string; me: Principal }) {
             {me.Role === "org_admin" ? (
               <>
                 {t("conversation.noTriageFix")} <Link to="/secrets">{t("nav.secrets")}</Link> ·{" "}
-                <Link to="/infrastructure">{t("nav.infrastructure")}</Link>
+                <Link to="/infrastructure">{t("place.machines")}</Link>
               </>
             ) : (
               t("conversation.noTriageAsk")
@@ -378,6 +453,14 @@ export default function Gespraech({ id, me }: { id: string; me: Principal }) {
             </span>
           </div>
         )}
+        {gesperrt ? (
+          <p className="tm-leise tm-gesperrt">
+            {t("report.blockedHere", { name: anderer!.name })}{" "}
+            <button className="linkish" onClick={() => sperren.change.mutate({ id: anderer!.id, on: false })}>
+              {t("report.unblock")}
+            </button>
+          </p>
+        ) : (
         <div className="tm-eingabe-reihe">
           <ErwaehnungsListe e={erw} id={`tm-erw-${id}`} />
           <input
@@ -434,9 +517,23 @@ export default function Gespraech({ id, me }: { id: string; me: Principal }) {
             <NavIcon name="arrowUp" />
           </button>
         </div>
+        )}
       </div>
       {grenze && <p className="tm-fehler">{grenze}</p>}
       {senden.isError && <p className="tm-fehler">{String((senden.error as Error)?.message ?? senden.error)}</p>}
+      {gemeldet && <ReportDialog target={gemeldet} me={me} onClose={() => setGemeldet(null)} />}
+      {konto && (
+        <KontoDialog provider={konto.meta!.connect} agent={{ id: konto.author_id!, name: konto.author_name ?? "" }} onClose={() => setKonto(null)} />
+      )}
+      {angaben && (
+        <AngabenDialog
+          agentId={angaben.author_id ?? ""}
+          name={angaben.author_name ?? ""}
+          taskId={angaben.task_id!}
+          wish={angaben.meta!.details}
+          onClose={() => setAngaben(null)}
+        />
+      )}
     </div>
   );
 }

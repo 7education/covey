@@ -172,6 +172,7 @@ The backlog is **not a transient queue** but a persistent, inspectable object in
 - where applicable a **conversation** (`conversation_id` — the conversation the task was opened from; its outcome is reported back there, see [`28-team-surface.md`](28-team-surface.md)),
 - a **history** (state transitions, timestamps),
 - where applicable a **correlation key** (when `blocked`),
+- where a person gave it, **whom it is for** (`requested_by`, #962): who wrote the message, created the task by hand or set up what repeats. Continuations, follow-ups, subtasks and tasks handed to a colleague keep it. Work from a webhook, a workflow or a heartbeat is for nobody in particular, and nobody is guessed from the origin,
 - where applicable an **originating task** (`parent_task_id` — subtask, delegation or continuation; it also carries the loop protection, see below),
 - where applicable a **stage** (a freely definable kanban column, see below),
 - where applicable **notes** (the agent's proactive interim states, see below).
@@ -237,6 +238,53 @@ Every task created this way hangs via `parent_task_id` off the task it came from
 Duplicate protection is the most important of the four: without it, a recurring run that creates the same task every time builds a queue that never empties — the same class of error as a heartbeat that triggers on the level instead of the edge.
 
 Delegation stays inside the organisation: the target agent is resolved by its slug **within the sender's org**, and a paused agent accepts nothing. Inter-agent tasks are therefore subject to the same recording and policy rules as everything else (cf. the "agent-to-agent abuse" risk in [`04-identity-secrets.md`](04-identity-secrets.md)).
+
+### Coming back to something (`covey/follow_up`)
+
+Some work has to wait for nothing but time: an answer that is due by Friday, a parcel, a page that changes. `blocked` is the wrong state for it, because no event arrives that would end the wait, and a heartbeat is for what repeats. So an agent puts it off itself (#956), with a title, an assignment and when: a distance (`30m`, `3h`, `2d`, `1w`) or a point in time, read on the clock of the person who asked where it names no offset (the zone their client names, [`28-team-surface.md`](28-team-surface.md)), and on the server's where nobody's is known.
+
+It becomes an ordinary task in the state `open` with `not_before` set. Before that moment neither the tick nor a run that takes the next task sees it, so the agent sleeps and costs nothing; afterwards the normal lifecycle applies. It carries the origin `follow_up:<slug>` and inherits the conversation of the task it came from, because the people who asked are the ones who want to hear how it went.
+
+- **Policy:** the guard-rail subject is `covey:create_task`. Whoever may not create work may not create it for later either.
+- **Limits:** at least 10 minutes and at most a year ahead, and one thing is put off 20 times at most. After that the agent is told to finish it or to ask a person. The width per run and the duplicate check apply as above, except that the running task does not count as a duplicate of its own follow-up.
+- **People keep the say:** what is put off stands in its own group among the agent's tasks, with the moment. Whoever may work with the agent starts it now, moves it (`POST /tasks/{id}/put-off`) or discards it.
+
+The prompt says the other half: no promise to look at something later without a follow-up, because nothing else wakes the agent.
+
+### Doing something again and again (`covey/repeat`)
+
+"Send me the open invoices every Monday" is neither a task for later nor a matter for `HEARTBEAT.md`: that file is what people decided and reviewed, and it reports to nobody. So an agent keeps **routines** of its own (#957), in `agent_routines` and apart from the materialised heartbeats, so that neither overwrites the other.
+
+| Action | Effect |
+|---|---|
+| `repeat` | sets one up, with a title, an assignment and a rhythm; the same title in the same conversation changes it |
+| `repeating` | lists what the agent repeats for this conversation |
+| `stop_repeating` | ends one |
+
+The rhythm is a distance (`30m`, `2h`), days (`day 09:00`, `2d 09:00`), weekdays (`weekdays 09:00`, `mon,thu 09:00`) or a day of the month (`month 1 09:00`, the last day where the month is shorter). The time of day is that of the person who asked, in their time zone, so that nine o'clock stays nine o'clock when the clocks change. The first run is at the first such time, not at once.
+
+When its time comes, the tick sets the next time and creates an ordinary task with the origin `routine:<slug>` in the conversation the routine belongs to. A run that has nothing to tell returns exactly `nothing new`; that stays at the task and is not said in the conversation, or a check every half hour would fill it.
+
+- **Policy:** the guard-rail subject is `covey:create_task`, decided when a routine is set up or changed. The kill switches hold its runs back; once the agent works again it runs once, however many times were missed.
+- **Limits:** at least 15 minutes apart, 20 per agent, and no run beside one that is still open.
+- **Whose it is:** a run sees and ends only the routines of its own conversation.
+- **People keep the say:** routines stand among the agent's tasks with their rhythm and next time. Whoever may work with the agent runs one now (`POST /agents/{id}/routines/{routine}/run`) or ends it (`DELETE /agents/{id}/routines/{routine}`). Who is not in the conversation sees that something repeats and when, not what.
+
+### Noticing what needs doing
+
+Every trigger above waits for somebody. An agent can also look by itself (#986), for one person at a time: it is off until that person switches it on in the agent's profile, and nobody else sees or sets it. `agent_watches` holds one row per agent and person with what is watched (`mail`, `calendar`, `conversation`, `work`), what may be begun, the quiet hours, the messages per day and the time zone.
+
+A look, every ten minutes per row, has three steps that are kept apart because what it reads was written by strangers:
+
+1. **Collect.** The control plane reads unread mail and the events of the next two days through the account the person shared with this agent ([`04-identity-secrets.md`](04-identity-secrets.md)), under the same guard rails as an action in a run, plus questions of theirs left unanswered and tasks waiting for days. What was seen before is dropped. If nothing is new, no model is asked and nothing is recorded.
+2. **Judge.** The small model of the organisation says for each new thing whether to leave it, tell it or begin it. It has no tools, and an outcome that was not offered to it counts as none. Its cost is booked to the agent, and an agent without budget does not look.
+3. **Act.** What is told goes into the direct conversation, without links. What can wait comes together, after the quiet hours and in the afternoon; what is urgent comes at once outside the quiet hours. The number per day is a limit for both.
+
+**Self-started work.** What is begun becomes a task with `self_started` set, only for the kinds the person allowed. Such a task reads and prepares; whatever sends, changes, signs in or pays is refused at the enforcement points, whatever `ACCESS.md` and the guard rails would allow, and a draft in the person's mailbox is the furthest it goes. Subtasks inherit the mark. An answer of the person it is for lifts it, and nobody else's does. An action whose plugin names no scope is judged by its name, and one that does not read as reading is refused.
+
+- **People keep the say:** a message carries what it is about, and *not again* silences that matter until it is taken back in the profile.
+- **An end to every finding:** what is not told within three days is dropped, and a look that fails is tried again after an hour and says so in the profile.
+- **Open:** self-started work may still open pages and run programs in its sandbox, so an address called there could carry something out. The egress list is what limits that.
 
 ### Irony/opportunity: the backlog = a ticket system for agents
 

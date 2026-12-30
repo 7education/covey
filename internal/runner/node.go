@@ -95,6 +95,11 @@ type Node struct {
 	// A field so that a test can watch instead of disappearing; nil = execSelf,
 	// which is what a runner does.
 	Restart func() error
+	// Packaged: this binary is part of something that is updated as a whole —
+	// an app bundle, whose signature a replaced file breaks, or an image built
+	// with a provider the published binary does not have. It does not offer to
+	// replace itself, and refuses when it is told to (#942).
+	Packaged bool
 	// executable answers where this process's binary lies — the file an update
 	// replaces. A seam of the same kind as Restart: a test must be able to say
 	// which file, or it would overwrite the one running the test.
@@ -132,6 +137,15 @@ type sandboxProc struct {
 	// the most frequent and least informative message the platform produces.
 	stopping bool
 	cancel   context.CancelFunc
+}
+
+// features is what this node can do beyond the base protocol.
+func (n *Node) features() []string {
+	f := []string{FeatureLogShipping, FeatureStreamCredit}
+	if !n.Packaged {
+		f = append(f, FeatureSelfUpdate)
+	}
+	return f
 }
 
 func NewNode(runnerID, orgID uuid.UUID, docker *Docker, log *slog.Logger) *Node {
@@ -176,7 +190,7 @@ func (n *Node) Run(ctx context.Context, t Transport) error {
 		Arch:     runtime.GOARCH,
 		Tags:     n.Tags,
 		Images:   n.Images,
-		Features: []string{FeatureSelfUpdate, FeatureLogShipping, FeatureStreamCredit},
+		Features: n.features(),
 		Running:  n.runningAgents(),
 
 		MaxSandboxes: n.MaxSandboxes,
@@ -578,7 +592,7 @@ func (n *Node) sync(ctx context.Context, t Transport, id string, req SyncHome) {
 	// anyone looking at the record in that time should find the process
 	// instead of a gap.
 	n.say(ctx, t, Progress{AgentID: req.AgentID, Phase: PhaseHomeSync})
-	res, err := homestore.SyncWatched(ctx, n.Blobs, req.OrgID, home, req.Excludes,
+	res, err := homestore.SyncWatched(ctx, n.Blobs, req.OrgID, home, n.excludes(home, req.Excludes),
 		n.ticker(ctx, t, req.AgentID, PhaseHomeSync, began, 0))
 	if err != nil {
 		n.Log.Error("home sync failed", "agent", req.AgentID, "path", home, "err", err)
@@ -678,7 +692,31 @@ func (n *Node) start(ctx context.Context, t Transport, id string, spec StartSand
 		n.reply(ctx, t, id, TypeSandboxFailed, SandboxResult{AgentID: spec.AgentID, Err: err.Error()})
 		return
 	}
+	if _, ok := n.provider.(imageless); ok {
+		// Nothing of the image the control plane named is running here.
+		spec.Image = ""
+	}
 	n.watchSandbox(ctx, t, id, spec, container, services, startedAt)
+}
+
+// StopAll ends every sandbox of this host. For a computer whose owner quits the
+// app that carries them.
+func (n *Node) StopAll(ctx context.Context) {
+	found, _ := n.provider.Running(ctx)
+	for _, sb := range found {
+		_ = n.provider.Stop(ctx, sb.Container)
+	}
+}
+
+// excludes adds what this host itself keeps out of a home that is written to
+// the store.
+func (n *Node) excludes(home string, given []string) []string {
+	if h, ok := n.provider.(interface {
+		homeExcludes(string) homestore.Excludes
+	}); ok {
+		return append(append([]string(nil), given...), h.homeExcludes(home)...)
+	}
+	return given
 }
 
 // copyPrevails decides whether the working copy on this host is a later state
@@ -746,7 +784,7 @@ func (n *Node) secureCopyBeforeStart(ctx context.Context, t Transport, spec Star
 	n.say(ctx, t, Progress{AgentID: spec.AgentID, Phase: PhaseHomeSync,
 		Detail: "the working copy on this host is newer than the snapshot — securing it first; " + why})
 	began := time.Now()
-	res, err := homestore.SyncWatched(ctx, n.Blobs, spec.OrgID, home, spec.Excludes,
+	res, err := homestore.SyncWatched(ctx, n.Blobs, spec.OrgID, home, n.excludes(home, spec.Excludes),
 		n.ticker(ctx, t, spec.AgentID, PhaseHomeSync, began, 0))
 	if err != nil {
 		n.Log.Error("securing the working copy failed — starting on it anyway, unsecured",

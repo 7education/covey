@@ -4,13 +4,18 @@ import { NavLink, Navigate, Route, Routes } from "react-router";
 import { api, type Agent, type Human, type OrgCostReport, type Organization, type Principal } from "../api";
 import Diagnostics from "./Diagnostics";
 import { VoiceProviderSettings } from "../components/VoiceProviderSettings";
-import { AccessProvisioningSettings, ChatToneSettings, CompanyDescription, OfficeFurnishing, PlatformRepo, PushSettings, ReachSettings, RecordingSettings, TeamSurfaceSettings, TriageSettings } from "./Org";
+import { AccessProvisioningSettings, ChatToneSettings, CompanyDescription, PlatformRepo, PushSettings, ReachSettings, RecordingSettings, TriageSettings } from "./Org";
 import { ProfileFieldsSettings } from "./Organizations";
 import { OrgVoiceDefaults } from "./voices/Slots";
 import { OrgAccessSettings } from "../components/AgentAccess";
+import { OrgMessengerSettings } from "../components/OrgMessengers";
+import OrgRepository from "./OrgRepository";
+import { ConfigSourceSettings } from "../components/ConfigSource";
+import MailServer from "./MailServer";
 import Users from "./Users";
 import SSOSettings from "../components/SSOSettings";
 import { fmtUSD } from "../format";
+import { atLevel, useLevel } from "../level";
 
 // The administration panel: THIS organisation, not the installation.
 //
@@ -36,32 +41,27 @@ export default function Administration({ me }: { me: Principal }) {
   );
 }
 
-function Header() {
+/* Members, the sign-in and the diagnostics are places of their own in the
+   navigation (#926); only what this page holds itself are its tabs. */
+function Header({ title = "place.settings", tabs = false }: { title?: string; tabs?: boolean }) {
   const { t } = useTranslation();
   const own = useQuery({ queryKey: ["own-org"], queryFn: () => api<Organization>("/org") });
   return (
     <>
       <div className="flex items-baseline gap-3 mb-1">
-        <h1 className="text-[22px]">{t("administration.title")}</h1>
+        <h1 className="page-title">{t(title)}</h1>
         <span className="muted">{own.data?.name ?? t("administration.subtitle")}</span>
       </div>
-      <nav className="subnav">
-        <NavLink to="/administration" end className={({ isActive }) => (isActive ? "active" : "")}>
-          {t("administration.tabProfile")}
-        </NavLink>
-        <NavLink to="/administration/members" className={({ isActive }) => (isActive ? "active" : "")}>
-          {t("administration.tabMembers")}
-        </NavLink>
-        <NavLink to="/administration/sign-in" className={({ isActive }) => (isActive ? "active" : "")}>
-          {t("administration.tabSignIn")}
-        </NavLink>
-        <NavLink to="/administration/usage" className={({ isActive }) => (isActive ? "active" : "")}>
-          {t("administration.tabUsage")}
-        </NavLink>
-        <NavLink to="/administration/diagnostics" className={({ isActive }) => (isActive ? "active" : "")}>
-          {t("administration.tabDiagnostics")}
-        </NavLink>
-      </nav>
+      {tabs && (
+        <nav className="subnav">
+          <NavLink to="/administration" end className={({ isActive }) => (isActive ? "active" : "")}>
+            {t("administration.tabProfile")}
+          </NavLink>
+          <NavLink to="/administration/usage" className={({ isActive }) => (isActive ? "active" : "")}>
+            {t("administration.tabUsage")}
+          </NavLink>
+        </nav>
+      )}
     </>
   );
 }
@@ -77,37 +77,49 @@ function Profile({ me }: { me: Principal }) {
   const { t } = useTranslation();
   /* Twelve cards in one column read as a heap (#743). Grouped by what they
      are about; the two that only an operator needs — how deep runs are
-     recorded, which repository the platform reads — fold away under
-     "Advanced". Folded, not removed. */
+     recorded, which repository the platform reads — stand on the technical
+     level (#926). */
+  const level = useLevel();
   return (
     <div>
-      <Header />
+      <Header tabs />
       <p className="muted text-xs mb-4" style={{ maxWidth: 640 }}>
         {t("administration.profileDesc")}
       </p>
+      <ConfigSourceSettings />
+      {me?.Role === "org_admin" && <OrgRepository always={atLevel(level, "tech")} />}
       <h2 className="settings-group">{t("administration.groupCompany")}</h2>
-      <CompanyDescription />
-      <ProfileFieldsSettings />
+      <div className="settings-grid">
+        <CompanyDescription />
+        <div>
+          <ProfileFieldsSettings />
+        </div>
+      </div>
       <h2 className="settings-group">{t("administration.groupWork")}</h2>
-      <TeamSurfaceSettings />
-      <OfficeFurnishing />
+      <div className="settings-grid">
       <TriageSettings />
       <ReachSettings me={me} />
       <PushSettings />
       <AccessProvisioningSettings />
+      {me?.Role === "org_admin" && <MailServer />}
       <OrgAccessSettings isAdmin={me?.Role === "org_admin"} />
+      <OrgMessengerSettings canEdit={me?.Role === "org_admin" || me?.Role === "security"} />
+      </div>
       <h2 className="settings-group">{t("administration.groupVoice")}</h2>
+      <div className="settings-grid">
       <ChatToneSettings me={me} />
       <VoiceProviderSettings me={me} />
       <OrgVoiceDefaults me={me} />
-      <details className="settings-advanced">
-        <summary>{t("administration.advanced")}</summary>
-        <p className="muted text-xs mb-3" style={{ maxWidth: 640 }}>
-          {t("administration.advancedDesc")}
-        </p>
-        <RecordingSettings />
-        <PlatformRepo />
-      </details>
+      </div>
+      {atLevel(level, "tech") && (
+        <>
+          <h2 className="settings-group">{t("administration.advanced")}</h2>
+          <div className="settings-grid">
+            <RecordingSettings />
+            <PlatformRepo />
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -115,7 +127,7 @@ function Profile({ me }: { me: Principal }) {
 function Members({ me }: { me: Principal }) {
   return (
     <div>
-      <Header />
+      <Header title="nav.members" />
       <Users me={me} embedded />
     </div>
   );
@@ -129,7 +141,7 @@ function Members({ me }: { me: Principal }) {
 function DiagnosticsTab({ me }: { me: Principal }) {
   return (
     <div>
-      <Header />
+      <Header title="place.diagnostics" />
       <Diagnostics me={me} embedded />
     </div>
   );
@@ -142,7 +154,7 @@ function DiagnosticsTab({ me }: { me: Principal }) {
 function SignIn({ me }: { me: Principal }) {
   return (
     <div>
-      <Header />
+      <Header title="place.signIn" />
       <SSOSettings me={me} />
     </div>
   );
@@ -173,7 +185,7 @@ function Usage() {
 
   return (
     <div>
-      <Header />
+      <Header tabs />
       <p className="muted text-xs mb-4" style={{ maxWidth: 640 }}>
         {t("administration.usageDesc")}
       </p>

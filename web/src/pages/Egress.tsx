@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link, NavLink, Route, Routes, useNavigate, useParams } from "react-router";
@@ -7,17 +7,20 @@ import {
   type EgressBuiltin, type EgressStats, type EgressStatus, type EgressTemplate, type Principal,
 } from "../api";
 import { AddHostForm, EgressLogTable, HostChips } from "../components/EgressBits";
+import { useConfigClosed } from "../components/ConfigSource";
 import { ConfirmDialog, Modal } from "../components/Modal";
+import { Refused } from "../components/Refused";
 
 // Egress area with subpages: overview (status + monitoring) and templates
 // (list + a detail page per template). The assignment happens per agent in
 // the egress tab of the agent page; the proxy enforces the effective allowlist
 // fail-closed.
 export default function Egress({ me }: { me: Principal }) {
-  const canEdit = me.Role === "org_admin" || me.Role === "security";
+  const mayEdit = me.Role === "org_admin" || me.Role === "security";
+  const canEdit = mayEdit && !useConfigClosed();
   return (
     <Routes>
-      <Route index element={<Overview canEdit={canEdit} />} />
+      <Route index element={<Overview canEdit={canEdit} canOpen={mayEdit} />} />
       <Route path="templates" element={<TemplatesPage canEdit={canEdit} />} />
       <Route path="templates/:id" element={<TemplateDetail canEdit={canEdit} />} />
     </Routes>
@@ -29,7 +32,7 @@ function Header() {
   return (
     <>
       <div className="flex items-baseline gap-3 mb-1">
-        <h1 className="text-[22px]">{t("egress.title")}</h1>
+        <h1 className="page-title">{t("egress.title")}</h1>
         <span className="muted">{t("egress.subtitle")}</span>
       </div>
       <nav className="subnav">
@@ -44,7 +47,9 @@ function Header() {
   );
 }
 
-function Overview({ canEdit }: { canEdit: boolean }) {
+// `canOpen`: the switch for the whole allowlist does not stand in a repository
+// (#915) and therefore stays with its roles.
+function Overview({ canEdit, canOpen }: { canEdit: boolean; canOpen: boolean }) {
   const { t } = useTranslation();
   const status = useQuery({ queryKey: ["egress", "status"], queryFn: () => api<EgressStatus>("/egress") });
   const stats = useQuery({
@@ -62,7 +67,7 @@ function Overview({ canEdit }: { canEdit: boolean }) {
 
       {status.data && <StatusBanner status={status.data} />}
 
-      {status.data && <OpenCard status={status.data} canEdit={canEdit} />}
+      {status.data && <OpenCard status={status.data} canEdit={canOpen} />}
 
       {status.data && <DefaultsCard status={status.data} canEdit={canEdit} />}
 
@@ -156,14 +161,11 @@ function StatusBanner({ status }: { status: EgressStatus }) {
   const loose = (status.runners ?? []).filter((r) => !r.enforced);
   const ok = status.enforced && loose.length === 0;
   return (
-    <div
-      className="card mb-4 text-xs"
-      data-testid="egress-status"
-      style={{
-        padding: "10px 14px",
-        borderLeft: `3px solid ${ok ? "var(--text-success)" : "var(--text-warning)"}`,
-      }}
-    >
+    <div className={`notice mb-4 ${ok ? "ok" : "warn"}`} data-testid="egress-status">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        {ok ? <path d="M4 12.5l5 5L20 6.5" /> : <path d="M12 4l9 16H3zM12 10v4M12 17.5h.01" />}
+      </svg>
+      <div>
       <span>{status.enforced ? t("egress.enforced") : t("egress.notEnforced")}</span>
       {loose.length > 0 && (
         <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
@@ -176,6 +178,7 @@ function StatusBanner({ status }: { status: EgressStatus }) {
           ))}
         </ul>
       )}
+      </div>
     </div>
   );
 }
@@ -192,13 +195,7 @@ function OpenCard({ status, canEdit }: { status: EgressStatus; canEdit: boolean 
     onSuccess: () => qc.invalidateQueries({ queryKey: ["egress"] }),
   });
   return (
-    <div
-      className="card mb-4"
-      style={{
-        padding: "13px 15px",
-        borderLeft: status.open ? "3px solid var(--text-warning)" : undefined,
-      }}
-    >
+    <div className={`card mb-4${status.open ? " warned" : ""}`}>
       <p className="text-xs font-medium" style={{ margin: "0 0 4px" }}>{t("egress.openTitle")}</p>
       <p className="muted text-xs" style={{ margin: "0 0 8px", maxWidth: 620 }}>{t("egress.openDesc")}</p>
       <div className="flex flex-wrap items-center gap-3">
@@ -213,6 +210,7 @@ function OpenCard({ status, canEdit }: { status: EgressStatus; canEdit: boolean 
           </button>
         )}
       </div>
+      <Refused of={toggle} />
       {status.open && !status.enforced && (
         <p className="muted text-xs" style={{ margin: "8px 0 0" }}>{t("egress.openIneffective")}</p>
       )}
@@ -254,6 +252,7 @@ function DefaultsCard({ status, canEdit }: { status: EgressStatus; canEdit: bool
           </span>
         ))}
       </div>
+      <Refused of={delHost} className="text-xs mb-2" />
       {canEdit && (
         <div style={{ maxWidth: 560 }}>
           <AddHostForm onAdd={(pattern, note) => post("/egress/defaults", { pattern, note }).then(invalidate)} />
@@ -401,8 +400,18 @@ function CreateTemplateModal({ onClose, onCreated }: { onClose: () => void; onCr
   const create = useMutation({
     mutationFn: () => post<EgressTemplate>("/egress/templates", { name: name.trim(), description: desc.trim() }),
     onSuccess: (result) => { qc.invalidateQueries({ queryKey: ["egress"] }); onCreated(result.id); },
-    onError: (e: Error) => setErr(e.message),
+    onError: (e: Error) => {
+      sending.current = false;
+      setErr(e.message);
+    },
   });
+  // Set at once: a second Enter comes before the page has been drawn again.
+  const sending = useRef(false);
+  const submit = () => {
+    if (!name.trim() || sending.current) return;
+    sending.current = true;
+    create.mutate();
+  };
 
   return (
     <Modal
@@ -411,7 +420,7 @@ function CreateTemplateModal({ onClose, onCreated }: { onClose: () => void; onCr
       footer={
         <>
           <button className="btn sm" onClick={onClose}>{t("egress.cancel")}</button>
-          <button className="btn sm primary" disabled={create.isPending || !name.trim()} onClick={() => create.mutate()}>
+          <button className="btn sm primary" disabled={create.isPending || !name.trim()} onClick={submit}>
             {t("egress.createTemplateCreate")}
           </button>
         </>
@@ -427,7 +436,7 @@ function CreateTemplateModal({ onClose, onCreated }: { onClose: () => void; onCr
           value={name}
           autoFocus
           onChange={(e) => setName(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && name.trim() && create.mutate()}
+          onKeyDown={(e) => e.key === "Enter" && submit()}
         />
       </label>
       <label style={{ marginTop: 10 }}>
@@ -436,7 +445,7 @@ function CreateTemplateModal({ onClose, onCreated }: { onClose: () => void; onCr
           placeholder="Helpdesk-Produktion + Wissensdatenbank"
           value={desc}
           onChange={(e) => setDesc(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && name.trim() && create.mutate()}
+          onKeyDown={(e) => e.key === "Enter" && submit()}
         />
       </label>
       {err && <p className="text-xs mt-2" style={{ color: "var(--text-danger)", margin: "8px 0 0" }}>{err}</p>}
@@ -480,7 +489,7 @@ function TemplateDetail({ canEdit }: { canEdit: boolean }) {
       <div className="flex items-baseline gap-3 mb-1">
         <h2 className="text-lg font-medium">{tpl.name}</h2>
         {canEdit && (
-          <button className="btn sm danger ml-auto" onClick={() => setConfirmDelete(true)}>{t("egress.deleteTemplate")}</button>
+          <button className="btn sm danger ml-auto" onClick={() => { remove.reset(); setConfirmDelete(true); }}>{t("egress.deleteTemplate")}</button>
         )}
       </div>
       {tpl.description && <p className="muted text-xs mb-4">{tpl.description}</p>}
@@ -495,6 +504,7 @@ function TemplateDetail({ canEdit }: { canEdit: boolean }) {
             emptyText={t("egress.emptyHosts")}
           />
         </div>
+        <Refused of={delHost} className="text-xs mb-2" />
         {canEdit && (
           <AddHostForm onAdd={(pattern, note) => post(`/egress/templates/${tpl.id}/hosts`, { pattern, note }).then(invalidate)} />
         )}
@@ -530,6 +540,7 @@ function TemplateDetail({ canEdit }: { canEdit: boolean }) {
                   : t("egress.deleteWithAgentsOther", { count: tpl.agents.length }))
               : t("egress.deleteNoAgents")}
           </p>
+          <Refused of={remove} />
         </ConfirmDialog>
       )}
     </div>

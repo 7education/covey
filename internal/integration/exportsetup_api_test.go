@@ -192,6 +192,29 @@ func TestTargetSystemsOverTheAPI(t *testing.T) {
 	admin.expect(http.MethodGet, "/api/v1/targets/gibtesnicht/setup", nil, http.StatusNotFound)
 
 	admin.expectList(http.MethodGet, "/api/v1/agents/"+agent.ID.String()+"/systems", nil, http.StatusOK)
+
+	// What the brief suggests comes with it, and first among what is not
+	// connected (#917).
+	if _, err := s.registry.SaveConfig(t.Context(), agent.ID, map[string]string{
+		"SOUL.md": "# Ada\n\nYou fix bugs in our code and write them up in Confluence.",
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var suggested []string
+	others := false
+	for _, sys := range admin.expectList(http.MethodGet, "/api/v1/agents/"+agent.ID.String()+"/systems", nil, http.StatusOK) {
+		if on, _ := sys["suggested"].(bool); on {
+			suggested = append(suggested, sys["name"].(string))
+			if others {
+				t.Errorf("%v is suggested, but stands behind what is not", sys["name"])
+			}
+		} else if sys["access"] != true {
+			others = true
+		}
+	}
+	if len(suggested) == 0 || suggested[0] != "confluence" {
+		t.Errorf("suggested: %v", suggested)
+	}
 	// A system the agent does not carry has no tool allowlist, and an empty
 	// list is the honest answer — not a 404, which would say the ENDPOINT is
 	// wrong rather than that nothing is allowed there.

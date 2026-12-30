@@ -55,6 +55,20 @@ type Principal struct {
 	// password itself. A leaked credential must not be able to entrench
 	// itself.
 	ViaAPIKey bool
+	// KeyID is that API key, uuid.Nil for a session. Not part of what the
+	// interface reads about itself.
+	KeyID uuid.UUID `json:"-"`
+	// FromRepository: the request is a step of applying the organisation's
+	// connected repository (#982), in the name of who approved it. It never
+	// arrives over the network.
+	FromRepository bool `json:"-"`
+
+	// Personal: the seat is in a personal workspace (#948) and not in a
+	// company. The rights inside follow from httpapi.workspaceRoute.
+	Personal bool
+	// Inspecting: the seat is an operator's, in somebody else's workspace, for
+	// an hour and to read.
+	Inspecting bool
 }
 
 // HasOrg reports whether this session works from a seat. False means: signed
@@ -72,6 +86,10 @@ type Membership struct {
 	OrgID   uuid.UUID `json:"org_id"`
 	OrgName string    `json:"org_name"`
 	Role    string    `json:"role"`
+	// Personal is the account's own workspace; Inspecting somebody else's,
+	// open to an operator for a limited time.
+	Personal   bool `json:"personal,omitempty"`
+	Inspecting bool `json:"inspecting,omitempty"`
 }
 
 type Provider interface {

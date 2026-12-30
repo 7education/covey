@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api, del, post, put, type Agent, type Principal, type Skill } from "../api";
 import { SkillEditor, type SkillDraft } from "../components/SkillEditor";
+import { useConfigClosed } from "../components/ConfigSource";
+import PlaceViews from "../components/PlaceViews";
 import { SkillImport } from "../components/SkillImport";
 
 const canEdit = (role: string) => role === "org_admin" || role === "agent_owner";
@@ -18,7 +20,7 @@ export default function Skills({ me }: { me: Principal }) {
   const agents = useQuery({ queryKey: ["agents"], queryFn: () => api<Agent[]>("/agents") });
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
-  const editable = canEdit(me.Role);
+  const editable = canEdit(me.Role) && !useConfigClosed();
 
   const create = useMutation({
     mutationFn: (d: SkillDraft) => post<Skill>("/skills", d),
@@ -31,7 +33,7 @@ export default function Skills({ me }: { me: Principal }) {
   if (skills.isError) {
     return (
       <div>
-        <h1 className="text-[22px] mb-3">{t("skills.title")}</h1>
+        <PlaceViews place="knowledge" view="skills" />
         <p className="muted">{(skills.error as Error).message}</p>
       </div>
     );
@@ -39,24 +41,23 @@ export default function Skills({ me }: { me: Principal }) {
 
   return (
     <div>
-      <div className="flex items-baseline gap-3 mb-2">
-        <h1 className="text-[22px]">{t("skills.title")}</h1>
+      <div className="flex items-baseline gap-3 flex-wrap mb-2">
+        <PlaceViews place="knowledge" view="skills" />
         <span className="muted">{t("skills.subtitle")}</span>
+        {editable && (
+          <div className="flex gap-2 ml-auto self-center">
+            <button className="btn primary sm" onClick={() => setCreating(true)}>
+              {t("skills.new")}
+            </button>
+            <button className="btn sm" onClick={() => setImporting(true)}>
+              {t("skills.import")}
+            </button>
+          </div>
+        )}
       </div>
       <p className="muted text-xs mb-4" style={{ maxWidth: 680 }}>
         {t("skills.desc")}
       </p>
-
-      {editable && (
-        <div className="flex gap-2 mb-4">
-          <button className="btn primary sm" onClick={() => setCreating(true)}>
-            {t("skills.new")}
-          </button>
-          <button className="btn sm" onClick={() => setImporting(true)}>
-            {t("skills.import")}
-          </button>
-        </div>
-      )}
 
       {(skills.data ?? []).map((s) => (
         <SkillCard key={s.id} skill={s} agents={agents.data ?? []} editable={editable} />

@@ -103,6 +103,18 @@ func (s *Server) handleListConversations(w http.ResponseWriter, r *http.Request)
 			list[i].Last.Report = ""
 		}
 	}
+	blocked, err := s.Chat.Blocked(r.Context(), p.ID)
+	if err != nil {
+		mapErr(w, err)
+		return
+	}
+	for i := range list {
+		if list[i].Last != nil {
+			eine := []chat.Message{*list[i].Last}
+			chat.HideBlocked(eine, blocked)
+			list[i].Last = &eine[0]
+		}
+	}
 	inhalt := map[string]any{"conversations": list}
 	if since != nil {
 		left, err := s.Chat.Left(r.Context(), p.ID, *since)
@@ -171,9 +183,6 @@ func (s *Server) memberIn(ctx context.Context, orgID uuid.UUID, ref chat.Ref) er
 //	{"kind": "direct", "member": {"kind": "agent", "id": "…"}}
 //	{"kind": "group", "title": "…", "members": [{"kind": "human", "id": "…"}, …]}
 func (s *Server) handleCreateConversation(w http.ResponseWriter, r *http.Request) {
-	if !s.teamSurfaceAn(w, r) {
-		return
-	}
 	p := principalFrom(r)
 	var in struct {
 		Kind    string     `json:"kind"`
@@ -203,6 +212,9 @@ func (s *Server) handleCreateConversation(w http.ResponseWriter, r *http.Request
 		if in.Member.Kind == chat.MemberAgent && !s.erreicht(w, r, in.Member.ID) {
 			return
 		}
+		if in.Member.Kind == chat.MemberHuman && s.blocks(w, r, in.Member.ID) {
+			return
+		}
 		var err error
 		if id, err = s.Chat.Direct(r.Context(), p.OrgID, chat.Human(p.ID), *in.Member, &p.ID); err != nil {
 			mapErr(w, err)
@@ -225,6 +237,9 @@ func (s *Server) handleCreateConversation(w http.ResponseWriter, r *http.Request
 			}
 			if m.Kind == chat.MemberAgent && !darfArbeitGeben(p.Role) {
 				writeErr(w, http.StatusForbidden, "only who may create a task by hand may bring an agent into a group")
+				return
+			}
+			if m.Kind == chat.MemberHuman && m.ID != p.ID && s.blocks(w, r, m.ID) {
 				return
 			}
 		}
@@ -317,7 +332,11 @@ func (s *Server) handleConversationMessages(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	s.kartenAnhaengen(r, out.Messages)
-	var err error
+	err := s.hideBlocked(r, out.Messages)
+	if err != nil {
+		mapErr(w, err)
+		return
+	}
 	if out.Pending, err = s.Chat.Pending(r.Context(), c.ID); err != nil {
 		mapErr(w, err)
 		return
@@ -333,9 +352,6 @@ func (s *Server) handleConversationMessages(w http.ResponseWriter, r *http.Reque
 // in a call from the app (#494), and the conversation records it so. Nothing
 // else a client could claim about its own message is taken.
 func (s *Server) handlePostConversationMessage(w http.ResponseWriter, r *http.Request, c chat.Conversation) {
-	if !s.teamSurfaceAn(w, r) {
-		return
-	}
 	p := principalFrom(r)
 	var in struct {
 		Text    string            `json:"text"`
@@ -390,7 +406,15 @@ func (s *Server) handlePostConversationMessage(w http.ResponseWriter, r *http.Re
 			return
 		}
 	}
-	a, err := s.annehmen(r.Context(), c, sprecherVon(p), text, bezug, in.Meta, langFrom(r), files)
+	// Nor does one between two people where one has blocked the other (#1033).
+	if c.Kind == chat.KindDirect {
+		for _, m := range c.Active() {
+			if m.Kind == chat.MemberHuman && m.ID != p.ID && s.blocks(w, r, m.ID) {
+				return
+			}
+		}
+	}
+	a, err := s.annehmen(r.Context(), c, sprecherVon(p), text, bezug, mitZone(in.Meta, r), langFrom(r), files)
 	if err != nil {
 		writeChatErr(w, err)
 		return
@@ -418,9 +442,13 @@ func (s *Server) handleConversationRead(w http.ResponseWriter, r *http.Request, 
 		writeErr(w, http.StatusBadRequest, `expected {"at": <RFC 3339 time of the newest message shown>}`)
 		return
 	}
-	if err := s.Chat.MarkRead(r.Context(), c.ID, principalFrom(r).ID, in.At); err != nil {
+	moved, err := s.Chat.MarkRead(r.Context(), c.ID, principalFrom(r).ID, in.At)
+	if err != nil {
 		mapErr(w, err)
 		return
+	}
+	if moved {
+		s.chatEreignis(c.OrgID, uuid.Nil, c.ID, "read", nil)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -461,6 +489,9 @@ func (s *Server) handleAddConversationMember(w http.ResponseWriter, r *http.Requ
 	}
 	if ref.Kind == chat.MemberAgent && !darfArbeitGeben(p.Role) {
 		writeErr(w, http.StatusForbidden, "only who may create a task by hand may bring an agent into a group")
+		return
+	}
+	if ref.Kind == chat.MemberHuman && ref.ID != p.ID && s.blocks(w, r, ref.ID) {
 		return
 	}
 	if err := s.Chat.AddMember(r.Context(), c.ID, ref); err != nil {
@@ -556,28 +587,33 @@ func (s *Server) handleRenameConversation(w http.ResponseWriter, r *http.Request
 /* erreicht refuses, with a sentence, to let the principal write directly to
  * an agent the organisation's reach does not allow them. */
 func (s *Server) erreicht(w http.ResponseWriter, r *http.Request, agentID uuid.UUID) bool {
-	p := principalFrom(r)
+	why, err := s.unreachable(r.Context(), principalFrom(r), agentID)
+	if err != nil {
+		mapErr(w, err)
+		return false
+	}
+	if why != "" {
+		writeErr(w, http.StatusForbidden, why)
+	}
+	return why == ""
+}
+
+// unreachable says why the seat may not write to the agent, empty where it may.
+func (s *Server) unreachable(ctx context.Context, p identity.Principal, agentID uuid.UUID) (string, error) {
 	// Writing to an agent gives it work (FR-004): under the scoped access
 	// model that takes Work on the agent, before the reach of the org.
-	acc, m, err := s.accessStore().For(r.Context(), p.OrgID, p.ID, p.Role, agentID)
+	acc, m, err := s.accessStore().For(ctx, p.OrgID, p.ID, p.Role, agentID)
 	if err != nil {
-		mapErr(w, err)
-		return false
+		return "", err
 	}
 	if m == access.ModelScoped && acc.Level < access.Work {
-		writeErr(w, http.StatusForbidden, "your access to this agent does not let you give it work")
-		return false
+		return "your access to this agent does not let you give it work", nil
 	}
-	ok, err := s.Chat.Reaches(r.Context(), p.OrgID, p.ID, agentID, p.Role == identity.RoleOrgAdmin)
-	if err != nil {
-		mapErr(w, err)
-		return false
+	ok, err := s.Chat.Reaches(ctx, p.OrgID, p.ID, agentID, p.Role == identity.RoleOrgAdmin)
+	if err != nil || ok {
+		return "", err
 	}
-	if !ok {
-		writeErr(w, http.StatusForbidden, "this organisation lets its members write directly only to the agents of their own department (or the ones they supervise); a conversation that exists stays readable")
-		return false
-	}
-	return true
+	return "this organisation lets its members write directly only to the agents of their own department (or the ones they supervise); a conversation that exists stays readable", nil
 }
 
 // handleReachableAgents answers which agents the person may write to

@@ -122,12 +122,22 @@ Future<void> _thread(WidgetTester tester, _Instance inst, String role) async {
 }
 
 void main() {
+  testWidgets('a purchase says amount, shop and purpose, and has no text to correct (#983)', (tester) async {
+    final e = _approval(params: {'site': 'shop.example.org', 'amount': '23.90', 'currency': 'EUR', 'purpose': _prose});
+    (e['approval']! as Map)['action'] = 'browser:pay';
+    await _thread(tester, _Instance([e]), 'agent_owner');
+    expect(find.textContaining(RegExp(r'^23,90\s€ bei shop\.example\.org$')), findsOneWidget);
+    expect(find.textContaining(_prose, findRichText: true), findsWidgets);
+    expect(find.text('Text korrigieren'), findsNothing);
+    expect(find.textContaining('höchstens für diesen Betrag'), findsOneWidget);
+  });
+
   testWidgets('an approval stands above the input and is approved there', (tester) async {
     final inst = _Instance([_approval()]);
     await _thread(tester, inst, 'agent_owner');
-    expect(find.text('Wartet auf Sie'), findsOneWidget);
+    expect(find.text('Wartet auf dich'), findsOneWidget);
     expect(find.text('zammad.reply'), findsOneWidget);
-    expect(find.textContaining('"ticket": 7'), findsOneWidget, reason: 'exactly what gets approved');
+    expect(find.textContaining('ticket: 7', findRichText: true), findsOneWidget, reason: 'exactly what gets approved');
     await tester.tap(find.text('Freigeben'));
     await _settle(tester);
     expect(inst.posts.single.$1, endsWith('/approvals/ap-1/decide'));
@@ -141,7 +151,7 @@ void main() {
     await _thread(tester, inst, 'auditor');
     expect(find.text('zammad.reply'), findsOneWidget);
     expect(find.text('Freigeben'), findsNothing);
-    expect(find.textContaining('Ihre Rolle kann das nicht entscheiden'), findsOneWidget);
+    expect(find.textContaining('Deine Rolle kann das nicht entscheiden'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -149,7 +159,7 @@ void main() {
     final inst = _Instance([_item()]);
     await _thread(tester, inst, 'controlling');
     expect(find.text('Seltener nachsehen'), findsNothing);
-    expect(find.text('Wartet auf Sie'), findsNothing);
+    expect(find.text('Wartet auf dich'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -159,7 +169,7 @@ void main() {
     await tester.tap(find.text('Ablehnen'));
     await _settle(tester);
     expect(inst.posts.single.$2, {'approve': false});
-    expect(find.textContaining('Ihre Rolle kann das nicht entscheiden'), findsOneWidget);
+    expect(find.textContaining('Deine Rolle kann das nicht entscheiden'), findsOneWidget);
     expect(find.text('Freigeben'), findsNothing, reason: 'nothing more is offered');
     await tester.pumpWidget(const SizedBox());
   });
@@ -281,7 +291,16 @@ void main() {
         return _json({});
       }),
     );
-    await tester.pumpWidget(await tester.runAsync(() => _app(Scaffold(body: InboxSpace(api: api, me: _me('org_admin'))))) as Widget);
+    await tester.pumpWidget(
+      await tester.runAsync(
+            () => _app(
+              Scaffold(
+                body: InboxSpace(api: api, me: _me('org_admin')),
+              ),
+            ),
+          )
+          as Widget,
+    );
     await _settle(tester);
     expect(find.text('Erstattungen · T-42'), findsOneWidget, reason: 'the card names its workflow');
     expect(find.text('Erstatten?'), findsOneWidget);
@@ -301,9 +320,18 @@ void main() {
       'k',
       client: MockClient((req) async => req.url.path.endsWith('/workflows/mine') ? _json([]) : _json({})),
     );
-    await tester.pumpWidget(await tester.runAsync(() => _app(Scaffold(body: InboxSpace(api: api, me: _me('org_admin'))))) as Widget);
+    await tester.pumpWidget(
+      await tester.runAsync(
+            () => _app(
+              Scaffold(
+                body: InboxSpace(api: api, me: _me('org_admin')),
+              ),
+            ),
+          )
+          as Widget,
+    );
     await _settle(tester);
-    expect(find.text('Nichts wartet auf Sie.'), findsOneWidget);
+    expect(find.text('Nichts wartet auf dich.'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

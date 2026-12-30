@@ -4,7 +4,7 @@ title: The covey app
 description: 'The app for iPhone, Android, Mac and Windows: where the builds come from, pairing by QR code or covey:// link, notifications and limits per platform.'
 faq:
   - q: Is the covey app in the App Store or on Google Play?
-    a: 'Not yet. The apps dialog in the web interface says so for both. Each release uploads the iPhone build to App Store Connect, where TestFlight hands it to the project''s internal testers; nothing is submitted for review. The release publishes no Android build. The Mac and Windows apps are attached to every GitHub release.'
+    a: 'Yes, in both: the apps dialog in the web interface leads to the App Store for iPhone and iPad and to Google Play for Android. The Mac and Windows apps are attached to every GitHub release.'
   - q: How does the app connect to my instance?
     a: 'By pairing: the web interface shows a QR code that works once and for five minutes, the app scans it and exchanges it for an API key named after the device. On a desktop the same code opens the app through a covey:// link. The instance has to be reachable over HTTPS.'
   - q: Why does the Windows app show no notifications?
@@ -13,20 +13,20 @@ faq:
 
 # The covey app
 
-One Flutter app, built from [`mobile/`](../../../mobile/README.md), for the iPhone and iPad, Android, the Mac and Windows; a Linux build is scaffolded. It is the place where a person works *with* the agents rather than the place they are run from: it pairs with an instance, shows the agents and what waits for this person, carries a message to an agent and an answer back, and dictates on the device. Configuring agents, secrets, guard rails or the platform stays in the web interface — the app has none of it, on purpose ([`spec/27-mobile-app.md`](../../../spec/27-mobile-app.md)).
+One Flutter app, built from [`mobile/`](../../../mobile/README.md), for the iPhone and iPad, Android, the Mac and Windows; a Linux build is scaffolded. It pairs with an instance, shows the agents and what waits for this person, carries a message to an agent and an answer back, and dictates on the device. It covers what the web interface covers, the administration included ([`spec/27-mobile-app.md`](../../../spec/27-mobile-app.md)); on a Mac it also shares folders with agents and lets them work on that computer.
 
-**Status: a prototype.** It signs in with an API key that the pairing hands it; the device-bound badge the specification asks for does not exist yet. Writing to an agent needs the organisation's team surface switched on (**Administration → Organization**, tab **Profile**, card **Team surface**); off, the app reads along and says why it cannot write.
+**Status: a prototype.** It signs in with an API key that the pairing hands it; the device-bound badge the specification asks for does not exist yet.
 
 The app is the same for every installation: on its first start it asks which covey to work with.
 
 ## Getting the app
 
-In the web interface, the user menu has an entry **covey app**. It lists the four platforms, links the Mac and Windows downloads, and shows the pairing code below them.
+In the web interface, the user menu has an entry **covey app**. It lists the four platforms, links the App Store, Google Play and the Mac and Windows downloads, and shows the pairing code below them. On an iPhone, an iPad or an Android phone a line above every page points to the app as well, until somebody closes it; on a Mac it appears once a release carries a signed app.
 
 | Platform | Where it comes from |
 |---|---|
-| iPhone and iPad | **Not in the App Store yet.** Every release uploads the build to App Store Connect, where TestFlight hands it to the project's internal testers; nothing is submitted for review. iOS 16 or later. |
-| Android | **Not on Google Play yet**, and the release publishes no Android build. Build it from `mobile/` with Flutter. |
+| iPhone and iPad | [App Store](https://apps.apple.com/app/id6817223004). Every release uploads its build to App Store Connect and hands it to the project's internal testers; it reaches the store once it is submitted there and reviewed. iOS 16 or later. |
+| Android | On [Google Play](https://play.google.com/store/apps/details?id=work.covey.covey_mobile); installations update themselves. With the project's upload key and a Google Play service account, every release signs the app and hands it to a track there: the repository variable `ANDROID_PLAY_TRACK` says which, the internal testers unless set. A build of your own comes from `mobile/` with Flutter. |
 | Mac | `covey-app_<version>_macos.zip`, attached to the GitHub release. macOS 12 or later. It updates itself through Sparkle when the release carries an update feed. |
 | Windows | `covey-app_<version>_windows.zip`, attached to the GitHub release. Unpack it anywhere and start `covey_mobile.exe`; there is no installer. |
 | Linux | Scaffolded, no package. It lacks its `covey://` registration (a `.desktop` file). |
@@ -41,7 +41,7 @@ The download links in the apps dialog point at the release of **the instance's o
 
 ## Pairing
 
-The app does not ask for a password. It is paired from a signed-in browser:
+Where the instance offers it, one signs in in the app: with Apple, with Google, or with an e-mail address and password. The app can also be paired from a signed-in browser:
 
 1. In the web interface, open the user menu → **covey app** → *Pair with this covey*, or **Profile & Settings** → *Mobile app* → **Pair the mobile app**.
 2. A QR code appears. It works **once and for five minutes**; the page counts down and notices when the app has used it.
@@ -63,7 +63,7 @@ What waits for a person's decision is decided in the app, with the same routes a
 
 - **In the conversation with an agent**, its open approvals (a guard rail stopped an action, spec/06) and the open points of its reviews (spec/21) stand as cards above the input. An approval shows the action with exactly the parameters that get approved, with **Approve** and **Deny**; where the parameters hold one passage of prose, **Correct the text** lets the person rewrite it and approve that version. An open point has **Accept** (or **Done**), **Reject** and an optional note.
 - **A configuration proposal** drafted from the chat (#491) is a card in the conversation it came from: what changes and why, a line when it widens access, and **Accept** and **Decline** for whoever may decide. Everybody else reads who decides. When the configuration changed since the draft, the card says it has to be rewritten or discarded. The diff itself stays in the web interface.
-- **A workflow's approval step** (#564) that names the person stands under **Waiting for you** in the team space, with one button per option.
+- **A workflow's approval step** (#564) that names the person stands under **Waiting for you** on **Team**, with one button per option.
 
 Which buttons a card offers follows the seat's role and the flags the instance sends — `org_admin`, `agent_owner` and `security` decide approvals and open points, only `org_admin` and `security` accept what touches `ACCESS.md` or `EGRESS.md`, `controlling` sees the approvals only. The instance checks again; when it refuses with 403, the card says so and offers nothing more.
 
@@ -82,11 +82,39 @@ A decision that waits is announced to the people who may take it: an approval or
 
 How the instance reaches Firebase — **directly** with a service account of its own, **through a relay** (by default `https://app.covey.work`, which holds the service account of the project's app builds), or **off** — is set by an installation administrator under **Administration → Platform**, tab **Push**. The [operations guide](operations.md#push-notifications) has the details, the environment variables and the settings keys.
 
-**What leaves the instance.** A notification carries the device's token, the agent's name and what it did ("Bea has a question", in the device's language), the unread count, the agent's id so that a tap opens its thread, and the chosen sound. Nothing of what was said is in it. An organisation can switch on a preview under **Administration → Organization**, tab **Profile**, card **Push notifications**; then the first line of what was said goes along too. Either way the notification passes through Google and, for an iPhone, Apple — and through the relay, where one is used.
+**What leaves the instance.** A notification carries the device's token, the agent's name and what it did ("Bea has a question", in the device's language), the unread count, the agent's id so that a tap opens its thread, and the chosen sound. Nothing of what was said is in it. An organisation can switch on a preview under **Administration → Settings**, tab **Profile**, card **Push notifications**; then the first line of what was said goes along too. Either way the notification passes through Google and, for an iPhone, Apple — and through the relay, where one is used.
 
 A notification opens the thread with the agent it is about. The app offers covey's own notification sounds, the system's sound, or none.
 
+## Reporting and blocking
+
+The small flag beside a message reports it, whether an agent or a person wrote it. Pick a reason, add a note if you like, and send. In the web interface the flag appears when the pointer is over the message.
+
+- In an organisation the report goes to its administrators. They get a notification by e-mail, where mail is set up, and find it under *Administration → Activity log → Reports*, with the message as it stood.
+- In a personal workspace it goes to the operators of the covey instance. They see the reported message and nothing else of your workspace.
+
+A person can also be blocked, while reporting or from the menu of the conversation with them. The two of you can then no longer write to each other directly, their messages in shared groups are hidden from you, and you get no notifications for them. *Unblock* in the same place takes it back.
+
+## The administration
+
+The app has five places: **Team** (live, as a list, as the org chart), **Conversations**, **Tasks** (with the workflows), **Knowledge** (the agents' pages, your notes, the skills) and **Administration** — rules, tools, company, technology and the installation. The same seats see the same pages as in the web interface; the rarer ones of the administration appear with the level of detail set to **Technical**.
+
+A few things begin in the browser, because the instance asks for a browser session there: changing one's own password, creating API keys, pairing another device, deleting the account, requiring single sign-on, and connecting GitHub or Teams for oneself. The app says so in that place.
+
+## Folders and agents on your own computer
+
+In the Mac app, an agent's **Files** tab offers two ways to share a folder, for whoever is responsible for the agent. The folder is shared as soon as it is chosen, to read and write; the lock beside it makes it read-only. The agent finds it as `~/shared/<name>`:
+
+- **Share a folder.** The agent works on this Mac from then on. The folder is not copied to covey; what the agent reads goes to its language model as always. It works while the covey app is open; messages wait in between. Docker is not needed: without it the agent runs in the sandbox of macOS and sees its own directory and the shared folders, nothing else of the Mac. In Docker, where it is running, it has more tools, a browser for example.
+- **Sync with covey.** The app keeps a copy in the agent's home in step, at most 20,000 files and 10 GB, 64 MB per file. The agent works with it whether the Mac is on or not. A file changed on both sides is kept twice, and what the agent deletes goes to the Mac's trash.
+
+An administrator can switch the first way off: **Administration → Settings**, tab **Profile**, **Personal computers**. A reason to do so: the owner of a computer can read everything an agent holds there, its credentials while it works included.
+
+The agent's profile says whose computer it works on and moves it back to the cloud, in the app and in the web interface. How much memory and how many cores an agent may take of the Mac is set in the app's settings, on the technical level. The Mac App Store build cannot do any of this, and the Windows app does not yet.
+
 ## Calling an agent (trial)
+
+**Not in the released apps.** Calling is left out until it is good enough. To try it, build the Mac app from `mobile/` with `--dart-define=COVEY_CALLS=true`; this section describes that build.
 
 On the Mac, the thread with an agent has a **Call** button (⌘⇧C). The call fills the window with the agent's face, which listens, thinks and speaks; the person talks, and the agent answers aloud. It is a trial: the Mac only, switched under **Settings → Calls (trial)**, on by default, for this device alone.
 
@@ -108,10 +136,10 @@ The app is one code base, but several features are built on macOS APIs and exist
 | Dictation inside the app | yes | yes | yes | yes |
 | Dictate anywhere (global shortcut) | — | — | yes | — |
 | Activity log | — | — | yes | — |
-| Calling an agent (trial) | — | — | yes | — |
+| Sharing folders, agents on this computer | — | — | yes | — |
 | The computer's own audio beside the microphone in a note | — | — | yes | — |
 | Transcribing an audio file into a note | yes | yes | yes | — |
-| Updating itself | TestFlight, for testers | — | Sparkle | — |
+| Updating itself | App Store | Google Play | Sparkle | — |
 
 Dictation is recognised on the device with sherpa-onnx; the speech model comes from the instance the first time somebody dictates ([speech model](operations.md#speech-model)).
 
@@ -120,5 +148,5 @@ Dictation is recognised on the device with sherpa-onnx; the speech model comes f
 ## Further reading
 
 - [`mobile/README.md`](../../../mobile/README.md) — building and working on the app, the desktop builds, the Firebase configuration
-- [`spec/27-mobile-app.md`](../../../spec/27-mobile-app.md) — what the app is, what it is not, what it must never do
+- [`spec/27-mobile-app.md`](../../../spec/27-mobile-app.md) — what the app covers and what it must never do
 - [Operations](operations.md#push-notifications) — push, app links, the speech model

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import Inbox from "./Inbox";
@@ -103,6 +103,21 @@ const seiten = (items: InboxEntry[]) => {
 describe("Posteingang", () => {
   beforeEach(() => useGerman());
 
+  it("shows a purchase with amount, shop and purpose, and offers no text to edit (#983)", async () => {
+    const e = eintragFreigabe();
+    e.title = "browser:pay";
+    e.approval = {
+      ...e.approval!,
+      action: "browser:pay",
+      params: { site: "shop.example.org", amount: "23.90", currency: "EUR", purpose: "wort ".repeat(30).trim() },
+    };
+    mockFetch(seiten([e]));
+    renderWithProviders(<Inbox me={testPrincipal()} />);
+    expect((await screen.findAllByText(/23,90\s€ bei shop\.example\.org/)).length).toBeGreaterThan(0);
+    expect(screen.queryByText("browser:pay")).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
   it("stellt oben, was zu entscheiden ist — die Freigabe zuerst", async () => {
     // The order comes from the server (sort=urgent); the test records that
     // the page does not sort it again.
@@ -189,6 +204,23 @@ describe("Posteingang", () => {
     );
     // The server lists only questions this seat may answer — whatever its role.
     expect(await screen.findByRole("heading", { name: /Rückfrage \(1\)/ })).toBeInTheDocument();
+  });
+
+  it("verwirft eine Rückfrage nach der Bestätigung und nicht ohne sie", async () => {
+    const id = eintragFrage().question!.task_id;
+    const { calls } = mockFetch({ ...seiten([eintragFrage()]), [`POST /api/v1/tasks/${id}/cancel`]: {} });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    renderWithProviders(<Inbox me={testPrincipal()} />);
+
+    const knopf = await screen.findByRole("button", { name: "Verwerfen" });
+    await userEvent.click(knopf);
+    expect(confirm.mock.calls[0][0]).toContain("Die Aufgabe endet ohne Antwort");
+    expect(calls.some((c) => c.startsWith("POST"))).toBe(false);
+
+    confirm.mockReturnValue(true);
+    await userEvent.click(knopf);
+    await waitFor(() => expect(calls.some((c) => c.startsWith("POST") && c.endsWith(`/tasks/${id}/cancel`))).toBe(true));
+    confirm.mockRestore();
   });
 
   it("hält Controlling von den Arbeitsakten fern und zeigt ihm die Freigaben", async () => {

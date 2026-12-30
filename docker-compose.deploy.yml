@@ -41,6 +41,14 @@ x-covey-base: &covey-base
     COVEY_ADMIN_EMAIL: ${COVEY_ADMIN_EMAIL:-admin@covey.local}
     COVEY_ADMIN_PASSWORD: ${COVEY_ADMIN_PASSWORD:?in .env setzen}
     COVEY_SANDBOX_PROVIDER: docker
+    # What one sandbox may take (#990). Control plane, database and sandboxes
+    # share this machine: without a limit, a few agents building at once use up
+    # its memory and covey stops answering. A run that needs more than this
+    # loses its largest process, the others go on. Set but empty = no limit.
+    # Applies to sandboxes started from then on.
+    COVEY_SANDBOX_MEMORY: ${COVEY_SANDBOX_MEMORY-8g}
+    COVEY_SANDBOX_CPUS: ${COVEY_SANDBOX_CPUS:-}
+    COVEY_SANDBOX_CPU_SHARES: ${COVEY_SANDBOX_CPU_SHARES:-}
     # Egress (#445): the allowlist is enforced by default — a sandbox reaches
     # only the hosts on its agent's list (api.anthropic.com is on every
     # organisation's base list). COVEY_EGRESS_ENFORCE=false in the .env keeps
@@ -51,6 +59,13 @@ x-covey-base: &covey-base
     COVEY_EGRESS_ENFORCE: ${COVEY_EGRESS_ENFORCE:-true}
     COVEY_EGRESS_LISTEN_ADDR: ":8495"
     COVEY_EGRESS_ALLOW: ${COVEY_EGRESS_ALLOW:-}
+    # "proxy" asks the sandbox to use the proxy; "network" leaves it no other
+    # way out and needs COVEY_PUBLIC_URL over https (#1005).
+    COVEY_EGRESS_ISOLATION: ${COVEY_EGRESS_ISOLATION:-proxy}
+    # What the proxy container of "network" runs: covey itself.
+    COVEY_EGRESS_PROXY_IMAGE: ${COVEY_EGRESS_PROXY_IMAGE:-${COVEY_IMAGE}}
+    # Exceptions to the refusal of loopback and link-local destinations.
+    COVEY_OUTBOUND_ALLOW: ${COVEY_OUTBOUND_ALLOW:-}
     # Which image stands behind a workplace is said by the PUBLISHED catalogue
     # (spec/16): one JSON file beside the source, pinned per covey version by
     # digest, public on ghcr. So nothing stands here.

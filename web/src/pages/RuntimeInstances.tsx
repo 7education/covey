@@ -1,12 +1,15 @@
+import { useConfigClosed } from "../components/ConfigSource";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { fmtCount, fmtUSD } from "../format";
+import { fmtCount, fmtUSD, readNumber } from "../format";
+import { envToText, parseEnvText } from "./runtimeEnv";
 import {
   api,
   del,
   patch,
   post,
+  put,
   type Agent,
   type RuntimeCredential,
   type RuntimeInfo,
@@ -14,6 +17,7 @@ import {
   type SecretLimit,
   type SecretPreview,
 } from "../api";
+import { Refused } from "../components/Refused";
 
 // The workstations: engine plus capacity, named and assignable (spec/18).
 //
@@ -115,6 +119,7 @@ export default function RuntimeInstances({ canEdit }: { canEdit: boolean }) {
             <button type="button" className="btn" onClick={() => setAdding(false)}>
               {t("secrets.pool.cancel")}
             </button>
+            <Refused of={create} className="text-xs w-full" />
           </form>
         ) : (
           <button className="btn mt-2" onClick={() => setAdding(true)}>
@@ -143,6 +148,7 @@ function RuntimeCard({
   const invalidate = () => qc.invalidateQueries({ queryKey: ["runtime-instances"] });
   const path = `/runtime-instances/${rt.id}`;
 
+  const closed = useConfigClosed();
   const remove = useMutation({ mutationFn: () => del(path), onSuccess: invalidate });
   const moveHere = useMutation({
     mutationFn: (agentID: string) => post(`/agents/${agentID}/runtime-instance`, { runtime_id: rt.id }),
@@ -152,6 +158,12 @@ function RuntimeCard({
     },
   });
   const [addingCred, setAddingCred] = useState(false);
+  const [editingEnv, setEditingEnv] = useState(false);
+  const [editingEndpoint, setEditingEndpoint] = useState(false);
+  // Only a gateway engine can be pointed at another instance — for the others
+  // the button is not offered, as the server would refuse what it saves.
+  const endpointDefault = engine?.endpoint?.default ?? "";
+  const envCount = Object.keys(rt.env ?? {}).length;
 
   const name = (id: string) => agents.find((a) => a.id === id)?.display_name ?? id.slice(0, 8);
   const seats = (ord: number) => rt.bindings.filter((b) => b.ord === ord);
@@ -172,6 +184,10 @@ function RuntimeCard({
         <span className="font-medium">{rt.display_name}</span>
         <span className="mono text-xs muted">{engine?.label ?? rt.engine}</span>
         {rt.model && <span className="badge st-triage">{rt.model}</span>}
+        {/* Where this seat's token goes, when that is not the engine's own
+            address — the one fact about a seat nobody should have to open a
+            form to learn. */}
+        {rt.base_url && <span className="mono text-xs muted">{rt.base_url}</span>}
         {/* An engine without resume does not carry an agent that is waiting
             for an answer — that belongs at the assignment, not a footnote. */}
         {!rt.can_carry_blocking && (
@@ -180,6 +196,19 @@ function RuntimeCard({
           </span>
         )}
         <span className="flex-1" />
+        {/* Shown to everyone who sees the seat, with the count: what a sandbox
+            is started with is not a detail only its editor should know. */}
+        {endpointDefault && (
+          <button className="btn sm" onClick={() => setEditingEndpoint(!editingEndpoint)}>
+            {t("runtimes.instances.endpoint")}
+          </button>
+        )}
+        {(canEdit || envCount > 0) && (
+          <button className="btn sm" onClick={() => setEditingEnv(!editingEnv)}>
+            {t("runtimes.instances.env")}
+            {envCount > 0 ? ` (${envCount})` : ""}
+          </button>
+        )}
         {canEdit && (
           <button
             className="btn sm"
@@ -191,6 +220,32 @@ function RuntimeCard({
           </button>
         )}
       </div>
+
+      <Refused of={remove} />
+
+      {editingEndpoint && (
+        <EndpointForm
+          rt={rt}
+          engineDefault={endpointDefault}
+          canEdit={canEdit}
+          onSaved={() => {
+            setEditingEndpoint(false);
+            invalidate();
+          }}
+        />
+      )}
+
+      {editingEnv && (
+        <EnvForm
+          runtimeID={rt.id}
+          env={rt.env ?? {}}
+          canEdit={canEdit}
+          onSaved={() => {
+            setEditingEnv(false);
+            invalidate();
+          }}
+        />
+      )}
 
       <div className="mt-2 text-xs">
         {rt.creds.length === 0 && (
@@ -248,16 +303,173 @@ function RuntimeCard({
             <button
               key={a.id}
               className="btn sm"
-              disabled={moveHere.isPending}
+              disabled={closed || moveHere.isPending}
               title={t("runtimes.instances.strayHint", { name: a.display_name })}
               onClick={() => moveHere.mutate(a.id)}
             >
               {t("runtimes.instances.moveHere", { name: a.display_name })}
             </button>
           ))}
+          <Refused of={moveHere} className="text-xs w-full" />
         </div>
       )}
     </div>
+  );
+}
+
+// The seat's sandbox environment as text, one NAME=value per line — the form
+// these variables have everywhere else somebody meets them (#858). The rules
+// about which names are allowed live in the server; its sentence is shown as
+// it comes, because it names the variable and the reason.
+// The endpoint behind a seat of a gateway engine (#859): its address, and
+// what is served there. One form, saved whole — the three describe one
+// instance. The server's refusal is shown as it comes.
+function EndpointForm({
+  rt,
+  engineDefault,
+  canEdit,
+  onSaved,
+}: {
+  rt: RuntimeInstance;
+  engineDefault: string;
+  canEdit: boolean;
+  onSaved: () => void;
+}) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const [baseURL, setBaseURL] = useState(rt.base_url ?? "");
+  const [models, setModels] = useState((rt.models ?? []).join("\n"));
+  const [efforts, setEfforts] = useState((rt.effort_levels ?? []).join(", "));
+  const save = useMutation({
+    mutationFn: () =>
+      put(`/runtime-instances/${rt.id}/endpoint`, {
+        base_url: baseURL.trim(),
+        models: models.split("\n"),
+        effort_levels: efforts.split(","),
+      }),
+    onSuccess: () => {
+      // An agent's model may have been a choice from the old list.
+      qc.invalidateQueries({ queryKey: ["agents"] });
+      onSaved();
+    },
+  });
+  const id = `ep-${rt.id}`;
+
+  return (
+    <form
+      className="mt-2 text-xs"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save.mutate();
+      }}
+    >
+      <label htmlFor={`${id}-url`}>{t("runtimes.instances.endpointUrl")}</label>
+      <input
+        id={`${id}-url`}
+        className="mono"
+        value={baseURL}
+        readOnly={!canEdit}
+        spellCheck={false}
+        placeholder={engineDefault}
+        onChange={(e) => setBaseURL(e.target.value)}
+      />
+      <p className="muted m-0 mt-1" style={{ maxWidth: 680 }}>
+        {t("runtimes.instances.endpointUrlHint", { default: engineDefault })}
+      </p>
+
+      <label htmlFor={`${id}-models`} className="mt-2">
+        {t("runtimes.instances.endpointModels")}
+      </label>
+      <textarea
+        id={`${id}-models`}
+        className="mono"
+        rows={Math.max(2, models.split("\n").length)}
+        value={models}
+        readOnly={!canEdit}
+        spellCheck={false}
+        onChange={(e) => setModels(e.target.value)}
+      />
+      <p className="muted m-0 mt-1">{t("runtimes.instances.endpointModelsHint")}</p>
+
+      <label htmlFor={`${id}-efforts`} className="mt-2">
+        {t("runtimes.instances.endpointEfforts")}
+      </label>
+      <input
+        id={`${id}-efforts`}
+        className="mono"
+        value={efforts}
+        readOnly={!canEdit}
+        spellCheck={false}
+        onChange={(e) => setEfforts(e.target.value)}
+      />
+      <p className="muted m-0 mt-1">{t("runtimes.instances.endpointEffortsHint")}</p>
+
+      {save.isError && <p className="danger-text m-0 mt-1">{(save.error as Error).message}</p>}
+      {canEdit && (
+        <button className="btn primary sm mt-2" disabled={save.isPending}>
+          {t("runtimes.instances.endpointSave")}
+        </button>
+      )}
+    </form>
+  );
+}
+
+function EnvForm({
+  runtimeID,
+  env,
+  canEdit,
+  onSaved,
+}: {
+  runtimeID: string;
+  env: Record<string, string>;
+  canEdit: boolean;
+  onSaved: () => void;
+}) {
+  const { t } = useTranslation();
+  const [text, setText] = useState(envToText(env));
+  const [badLine, setBadLine] = useState(0);
+  const save = useMutation({
+    mutationFn: (vars: Record<string, string>) =>
+      put<{ ok: boolean }>(`/runtime-instances/${runtimeID}/env`, { env: vars }),
+    onSuccess: onSaved,
+  });
+
+  return (
+    <form
+      className="mt-2 text-xs"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const parsed = parseEnvText(text);
+        if (typeof parsed === "number") {
+          setBadLine(parsed);
+          return;
+        }
+        setBadLine(0);
+        save.mutate(parsed);
+      }}
+    >
+      <label htmlFor={`env-${runtimeID}`}>{t("runtimes.instances.envLabel")}</label>
+      <textarea
+        id={`env-${runtimeID}`}
+        className="mono"
+        rows={Math.max(3, text.split("\n").length)}
+        value={text}
+        readOnly={!canEdit}
+        spellCheck={false}
+        placeholder={"TZ=Europe/Berlin"}
+        onChange={(e) => setText(e.target.value)}
+      />
+      <p className="muted m-0 mt-1" style={{ maxWidth: 680 }}>
+        {t("runtimes.instances.envHint")}
+      </p>
+      {badLine > 0 && <p className="danger-text m-0 mt-1">{t("runtimes.instances.envBadLine", { line: badLine })}</p>}
+      {save.isError && <p className="danger-text m-0 mt-1">{(save.error as Error).message}</p>}
+      {canEdit && (
+        <button className="btn primary sm mt-2" disabled={save.isPending}>
+          {t("runtimes.instances.envSave")}
+        </button>
+      )}
+    </form>
   );
 }
 
@@ -361,10 +573,12 @@ function CredentialRow({
         )}
       </div>
 
+      <Refused<unknown> of={[release, setPaused, remove]} />
+
       {/* Reported number first, when there is one: it comes from the provider. */}
       {reported && (
         <div className="flex items-center gap-2 mt-1">
-          <div style={{ flex: 1, height: 5, background: "var(--border)", borderRadius: 3 }}>
+          <div style={{ flex: 1, height: 5, background: "var(--fill)", borderRadius: 3 }}>
             <div
               style={{
                 width: `${Math.min(100, reported.window_percent)}%`,
@@ -372,10 +586,10 @@ function CredentialRow({
                 borderRadius: 3,
                 background:
                   reported.window_percent >= 90
-                    ? "var(--danger, #b91c1c)"
+                    ? "var(--text-danger)"
                     : reported.window_percent >= 70
-                      ? "var(--warning, #b45309)"
-                      : "var(--accent, #2563eb)",
+                      ? "var(--text-warning)"
+                      : "var(--accent-solid)",
               }}
             />
           </div>
@@ -392,7 +606,7 @@ function CredentialRow({
       <div className="flex items-center gap-2 mt-1">
         {c.limit.window_secs > 0 ? (
           <>
-            <div style={{ flex: 1, height: 5, background: "var(--border)", borderRadius: 3 }}>
+            <div style={{ flex: 1, height: 5, background: "var(--fill)", borderRadius: 3 }}>
               <div
                 style={{
                   width: `${share * 100}%`,
@@ -400,10 +614,10 @@ function CredentialRow({
                   borderRadius: 3,
                   background:
                     share >= 1
-                      ? "var(--danger, #b91c1c)"
+                      ? "var(--text-danger)"
                       : share > 0.8
-                        ? "var(--warning, #b45309)"
-                        : "var(--accent, #2563eb)",
+                        ? "var(--text-warning)"
+                        : "var(--accent-solid)",
                 }}
               />
             </div>
@@ -429,12 +643,13 @@ function CredentialRow({
       {/* What the money number means hangs on the capacity kind — that stands
           there, instead of leaving it to the reader (spec/17). */}
       {!c.metered && c.usage.usd > 0 && (
-        <p className="muted m-0 mt-1" style={{ fontSize: 11 }}>
+        <p className="muted m-0 mt-1" style={{ fontSize: 12 }}>
           {t("runtimes.instances.notionalHint")}
         </p>
       )}
 
       {editing && <LimitForm id={`lim-${runtimeID}-${c.ord}`} limit={c.limit} metered={c.metered} pending={setLimit.isPending} onSave={(l) => setLimit.mutate(l)} />}
+      {editing && <Refused of={setLimit} />}
     </div>
   );
 }
@@ -456,13 +671,16 @@ function AddCredential({
   const kinds = engine?.credentials ?? [];
   const [kind, setKind] = useState<string>(kinds[0]?.kind ?? "");
   const declared = kinds.find((k) => k.kind === kind);
-  const [slot, setSlot] = useState(0);
+  const [chosen, setChosen] = useState(0);
   const [label, setLabel] = useState("");
 
   // The key follows from the engine's declaration — it is not freely
   // choosable, else a value stands there that nothing knows how to load.
   const secret = secrets.find((s) => s.key === declared?.secret);
   const values = secret?.values ?? [];
+  // Another kind has another key with slots of its own: what was chosen for
+  // the one may not exist for the other.
+  const slot = values.some((v) => v.slot === chosen) ? chosen : (values[0]?.slot ?? 0);
 
   const add = useMutation({
     mutationFn: () =>
@@ -495,7 +713,7 @@ function AddCredential({
       </div>
       <div style={{ width: 210 }}>
         <label htmlFor={`v-${runtimeID}`}>{t("runtimes.instances.value")}</label>
-        <select id={`v-${runtimeID}`} value={slot} onChange={(e) => setSlot(Number(e.target.value))}>
+        <select id={`v-${runtimeID}`} value={slot} onChange={(e) => setChosen(Number(e.target.value))}>
           {values.map((v) => (
             <option key={v.slot} value={v.slot}>
               {declared?.secret}
@@ -519,6 +737,7 @@ function AddCredential({
           {t("runtimes.instances.missingSecret", { key: declared.secret })}
         </p>
       )}
+      <Refused of={add} className="text-xs w-full" />
     </form>
   );
 }
@@ -537,23 +756,36 @@ function LimitForm({
   onSave: (l: SecretLimit) => void;
 }) {
   const { t } = useTranslation();
-  const [amount, setAmount] = useState(String(limit.amount || ""));
+  const amountWas = String(limit.amount || "");
+  const hoursWas = String(limit.window_secs ? limit.window_secs / 3600 : 5);
+  const [amount, setAmount] = useState(amountWas);
   // The honest unit follows from the capacity kind: money where money is
   // spent; the window quota where it is not.
   const [unit, setUnit] = useState<SecretLimit["unit"]>(limit.unit || (metered ? "usd" : "tokens"));
-  const [hours, setHours] = useState(String(limit.window_secs ? limit.window_secs / 3600 : 5));
+  const [hours, setHours] = useState(hoursWas);
+  const [checked, setChecked] = useState(false);
+  // Nought removes the limit, so only an empty field may become one: what is
+  // no number is refused here (#965). A value nobody touched is taken as it is.
+  const read = (text: string, was: string) => (text === was ? Number(was) : text.trim() === "" ? 0 : readNumber(text));
+  const amountRead = read(amount, amountWas);
+  const hoursRead = read(hours, hoursWas);
+  const wrong = checked && (amountRead === null || hoursRead === null);
+  const errorProps = (value: number | null) =>
+    checked && value === null ? { "aria-invalid": true, "aria-describedby": `${id}-error` } : {};
 
   return (
     <form
       className="flex gap-2 items-end flex-wrap mt-2"
       onSubmit={(e) => {
         e.preventDefault();
-        onSave({ amount: Number(amount) || 0, unit, window_secs: Math.round((Number(hours) || 0) * 3600) });
+        setChecked(true);
+        if (amountRead === null || hoursRead === null) return;
+        onSave({ amount: amountRead, unit, window_secs: Math.round(hoursRead * 3600) });
       }}
     >
       <div style={{ width: 110 }}>
         <label htmlFor={`${id}-amount`}>{t("runtimes.instances.amount")}</label>
-        <input id={`${id}-amount`} value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />
+        <input id={`${id}-amount`} value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" {...errorProps(amountRead)} />
       </div>
       <div style={{ width: 110 }}>
         <label htmlFor={`${id}-unit`}>{t("runtimes.instances.unit")}</label>
@@ -564,11 +796,16 @@ function LimitForm({
       </div>
       <div style={{ width: 110 }}>
         <label htmlFor={`${id}-window`}>{t("runtimes.instances.windowHours")}</label>
-        <input id={`${id}-window`} value={hours} onChange={(e) => setHours(e.target.value)} inputMode="decimal" />
+        <input id={`${id}-window`} value={hours} onChange={(e) => setHours(e.target.value)} inputMode="decimal" {...errorProps(hoursRead)} />
       </div>
       <button className="btn primary sm" disabled={pending}>
         {t("runtimes.instances.saveLimit")}
       </button>
+      {wrong && (
+        <p id={`${id}-error`} role="alert" className="danger-text w-full m-0">
+          {t("runtimes.instances.notANumber")}
+        </p>
+      )}
       <p className="muted w-full m-0" style={{ maxWidth: 620 }}>
         {t("runtimes.instances.limitHint")}
       </p>

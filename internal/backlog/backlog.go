@@ -72,6 +72,8 @@ type Task struct {
 	StageID          *uuid.UUID `json:"stage_id,omitempty"`
 	ParentTaskID     *uuid.UUID `json:"parent_task_id,omitempty"`
 	ArchivedAt       *time.Time `json:"archived_at,omitempty"`
+	// NotBefore: the task was put off and is not started earlier (#956).
+	NotBefore *time.Time `json:"not_before,omitempty"`
 	// DaemonRetries counts how often this task lost its sandbox connection in a
 	// row (see ReopenAfterDaemonLoss). Any run that ends for a different reason
 	// puts it back to zero — "in a row" is the whole point.
@@ -89,6 +91,16 @@ type Task struct {
 	// (#502). Its reply or result is heard as well as read, and carries a
 	// spoken form beside the written one. Inherited by its continuations.
 	SaidInCall bool `json:"said_in_call,omitempty"`
+	// RequestedBy is the person who gave the task (#962), Requester their
+	// name. Kept by everything that hangs off the task, colleagues' work
+	// included. Nil: nobody in particular, and nobody is guessed.
+	RequestedBy *uuid.UUID `json:"requested_by,omitempty"`
+	Requester   *string    `json:"requester,omitempty"`
+	// OthersSpoke: somebody else has told the agent something in it (Spoke).
+	OthersSpoke bool `json:"-"`
+	// SelfStarted: the agent began this by itself and the person has not said
+	// anything in it yet (#986).
+	SelfStarted bool `json:"self_started,omitempty"`
 	// Redacted is never stored: the API sets it when it withheld the task's
 	// text from a reader who may not read the conversation it came from
 	// (spec/28, section 3). See Redact.
@@ -161,13 +173,18 @@ func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
 const taskCols = `id, org_id, agent_id, title, body, state, priority, origin,
 	correlation_key, runtime_session_id, resume_input, result, error, stage_id, parent_task_id,
-	archived_at, daemon_retries, created_at, updated_at, conversation_id, chat_answer, said_in_call`
+	archived_at, daemon_retries, created_at, updated_at, conversation_id, chat_answer, said_in_call, not_before,
+	requested_by, (SELECT COALESCE(NULLIF(h.display_name,''), h.email) FROM humans h WHERE h.id=requested_by), others_spoke, self_started`
+
+// due is true of a task that is not put off (#956).
+const due = `(not_before IS NULL OR not_before <= now())`
 
 func scanTask(row pgx.Row) (Task, error) {
 	var t Task
 	err := row.Scan(&t.ID, &t.OrgID, &t.AgentID, &t.Title, &t.Body, &t.State, &t.Priority, &t.Origin,
 		&t.CorrelationKey, &t.RuntimeSessionID, &t.ResumeInput, &t.Result, &t.Error, &t.StageID, &t.ParentTaskID,
-		&t.ArchivedAt, &t.DaemonRetries, &t.CreatedAt, &t.UpdatedAt, &t.ConversationID, &t.ChatAnswer, &t.SaidInCall)
+		&t.ArchivedAt, &t.DaemonRetries, &t.CreatedAt, &t.UpdatedAt, &t.ConversationID, &t.ChatAnswer, &t.SaidInCall, &t.NotBefore,
+		&t.RequestedBy, &t.Requester, &t.OthersSpoke, &t.SelfStarted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, ErrNotFound
 	}
@@ -179,18 +196,24 @@ func (s *Store) Create(ctx context.Context, orgID, agentID uuid.UUID, title, bod
 	return s.CreateIn(ctx, orgID, agentID, title, body, origin, priority, nil)
 }
 
+// CreateBy is Create for a task a person gave.
+func (s *Store) CreateBy(ctx context.Context, orgID, agentID, by uuid.UUID, title, body, origin string, priority int) (Task, error) {
+	return s.create(ctx, orgID, agentID, title, body, origin, priority, nil, false, false, nil, &by)
+}
+
 // CreateIn creates a task that reports back into a conversation (#440). The
 // conversation is written with the row, not afterwards: a dispatcher that
 // picks the task up at once must already see where it answers.
 func (s *Store) CreateIn(ctx context.Context, orgID, agentID uuid.UUID, title, body, origin string, priority int, conversationID *uuid.UUID) (Task, error) {
-	return s.create(ctx, orgID, agentID, title, body, origin, priority, conversationID, false, false)
+	return s.create(ctx, orgID, agentID, title, body, origin, priority, conversationID, false, false, nil, nil)
 }
 
 // CreateFromMessage creates the task a message of a conversation becomes:
 // as CreateIn, or — with chatAnswer — as CreateChatAnswer, and marked as
-// said in a call when it was (#502). Both flags are written with the row.
-func (s *Store) CreateFromMessage(ctx context.Context, orgID, agentID uuid.UUID, title, body, origin string, conversationID uuid.UUID, chatAnswer, saidInCall bool) (Task, error) {
-	return s.create(ctx, orgID, agentID, title, body, origin, 0, &conversationID, chatAnswer, saidInCall)
+// said in a call when it was (#502), and put off until notBefore where the
+// person asked for something later (#956). All of it is written with the row.
+func (s *Store) CreateFromMessage(ctx context.Context, orgID, agentID uuid.UUID, title, body, origin string, conversationID uuid.UUID, chatAnswer, saidInCall bool, notBefore *time.Time, by *uuid.UUID) (Task, error) {
+	return s.create(ctx, orgID, agentID, title, body, origin, 0, &conversationID, chatAnswer, saidInCall, notBefore, by)
 }
 
 // CreateChatAnswer creates the task a chat message becomes when nobody
@@ -199,19 +222,19 @@ func (s *Store) CreateFromMessage(ctx context.Context, orgID, agentID uuid.UUID,
 // report and its result is posted as that reply. Marked in the same insert —
 // a dispatcher that claims the task a moment later must already see it.
 func (s *Store) CreateChatAnswer(ctx context.Context, orgID, agentID uuid.UUID, title, body, origin string, conversationID uuid.UUID) (Task, error) {
-	return s.create(ctx, orgID, agentID, title, body, origin, 0, &conversationID, true, false)
+	return s.create(ctx, orgID, agentID, title, body, origin, 0, &conversationID, true, false, nil, nil)
 }
 
-func (s *Store) create(ctx context.Context, orgID, agentID uuid.UUID, title, body, origin string, priority int, conversationID *uuid.UUID, chatAnswer, saidInCall bool) (Task, error) {
+func (s *Store) create(ctx context.Context, orgID, agentID uuid.UUID, title, body, origin string, priority int, conversationID *uuid.UUID, chatAnswer, saidInCall bool, notBefore *time.Time, by *uuid.UUID) (Task, error) {
 	if priority == 0 {
 		priority = 5
 	}
 	// A new task lands in the agent's first stage (if one is defined).
-	row := s.pool.QueryRow(ctx, `INSERT INTO backlog_tasks (id, org_id, agent_id, title, body, origin, priority, stage_id, conversation_id, chat_answer, said_in_call)
+	row := s.pool.QueryRow(ctx, `INSERT INTO backlog_tasks (id, org_id, agent_id, title, body, origin, priority, stage_id, conversation_id, chat_answer, said_in_call, not_before, requested_by)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,
-			(SELECT id FROM agent_stages WHERE agent_id=$3 ORDER BY position, created_at LIMIT 1), $8, $9, $10)
+			(SELECT id FROM agent_stages WHERE agent_id=$3 ORDER BY position, created_at LIMIT 1), $8, $9, $10, $11, $12)
 		RETURNING `+taskCols,
-		uuid.New(), orgID, agentID, title, body, origin, priority, conversationID, chatAnswer, saidInCall)
+		uuid.New(), orgID, agentID, title, body, origin, priority, conversationID, chatAnswer, saidInCall, notBefore, by)
 	t, err := scanTask(row)
 	if err != nil {
 		return t, err
@@ -235,11 +258,15 @@ type ChildSpec struct {
 	Priority    int
 	SessionID   string
 	ResumeInput string
+	// NotBefore puts the task off. A task that is put off is the same work
+	// later, so it reports where its parent would have.
+	NotBefore *time.Time
 }
 
 // CreateChild creates a task that hangs off an originating task. It inherits
 // the organization and (by default) the agent from it — a task can therefore
-// never fall out of the org of its parent task.
+// never fall out of the org of its parent task. Whom the work is for goes with
+// it, to a colleague too (#962).
 func (s *Store) CreateChild(ctx context.Context, parentID uuid.UUID, spec ChildSpec) (Task, error) {
 	parent, err := s.Get(ctx, parentID)
 	if err != nil {
@@ -257,19 +284,22 @@ func (s *Store) CreateChild(ctx context.Context, parentID uuid.UUID, spec ChildS
 	   nowhere unless somebody gives it a conversation. */
 	var conversationID *uuid.UUID
 	chatAnswer, saidInCall := false, false
-	if strings.HasPrefix(spec.Origin, "continuation:") && agentID == parent.AgentID {
+	carriedOn := strings.HasPrefix(spec.Origin, "continuation:")
+	if (carriedOn || spec.NotBefore != nil) && agentID == parent.AgentID {
 		conversationID = parent.ConversationID
-		chatAnswer = parent.ChatAnswer
-		saidInCall = parent.SaidInCall
+		// Later it is news rather than the answer to a message, and nobody is
+		// on the phone any more.
+		chatAnswer = parent.ChatAnswer && carriedOn
+		saidInCall = parent.SaidInCall && carriedOn
 	}
 	row := s.pool.QueryRow(ctx, `INSERT INTO backlog_tasks
 		(id, org_id, agent_id, title, body, origin, priority, parent_task_id,
-		 runtime_session_id, resume_input, stage_id, conversation_id, chat_answer, said_in_call)
+		 runtime_session_id, resume_input, stage_id, conversation_id, chat_answer, said_in_call, not_before, requested_by, others_spoke, self_started)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8, NULLIF($9,''), NULLIF($10,''),
-			(SELECT id FROM agent_stages WHERE agent_id=$3 ORDER BY position, created_at LIMIT 1), $11, $12, $13)
+			(SELECT id FROM agent_stages WHERE agent_id=$3 ORDER BY position, created_at LIMIT 1), $11, $12, $13, $14, $15, $16, $17)
 		RETURNING `+taskCols,
 		uuid.New(), parent.OrgID, agentID, spec.Title, spec.Body, spec.Origin, spec.Priority,
-		parentID, spec.SessionID, spec.ResumeInput, conversationID, chatAnswer, saidInCall)
+		parentID, spec.SessionID, spec.ResumeInput, conversationID, chatAnswer, saidInCall, spec.NotBefore, parent.RequestedBy, parent.OthersSpoke, parent.SelfStarted)
 	t, err := scanTask(row)
 	if err != nil {
 		return t, err
@@ -422,6 +452,40 @@ func (s *Store) ListByAgent(ctx context.Context, agentID uuid.UUID, includeArchi
 	return out, rows.Err()
 }
 
+// ListMax caps a list over several agents.
+const ListMax = 200
+
+// ListByAgents returns the tasks of several agents as one list: the open ones,
+// what is being worked on first and what waits for somebody after it, or the
+// finished ones, newest first. The archive is left out. The caller decides
+// which agents; the limit counts after that choice, so a reader who may see
+// few agents still gets their tasks.
+func (s *Store) ListByAgents(ctx context.Context, agentIDs []uuid.UUID, finished bool, limit int) ([]Task, error) {
+	if limit <= 0 || limit > ListMax {
+		limit = ListMax
+	}
+	filter := `state NOT IN ('done','failed','cancelled')
+		ORDER BY (state = 'in_progress') DESC, (state = 'blocked') DESC, ` + due + ` DESC, not_before NULLS FIRST, priority, created_at`
+	if finished {
+		filter = `state IN ('done','failed','cancelled') ORDER BY updated_at DESC`
+	}
+	rows, err := s.pool.Query(ctx, "SELECT "+taskCols+` FROM backlog_tasks
+		WHERE agent_id = ANY($1) AND archived_at IS NULL AND `+filter+` LIMIT $2`, agentIDs, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Task{}
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
 // SearchMaxResults caps what a search hands out. A search is a look, not an
 // export: whoever needs everything takes the archive view.
 const SearchMaxResults = 50
@@ -473,7 +537,7 @@ func (s *Store) ClaimNext(ctx context.Context, agentID uuid.UUID) (Task, error) 
 	defer tx.Rollback(ctx)
 
 	t, err := scanTask(tx.QueryRow(ctx, "SELECT "+taskCols+` FROM backlog_tasks
-		WHERE agent_id=$1 AND state='open'
+		WHERE agent_id=$1 AND state='open' AND `+due+`
 		ORDER BY priority, created_at
 		FOR UPDATE SKIP LOCKED LIMIT 1`, agentID))
 	if err != nil {
@@ -653,13 +717,76 @@ func (s *Store) transitionFrom(ctx context.Context, id uuid.UUID, from, to, note
 	return s.Get(ctx, id)
 }
 
+// BrowserKey is the correlation key of a task that waits for a person at the
+// agent's browser (#959).
+const BrowserKey = "covey:browser"
+
+// AtBrowser is a task that waits for a person at the agent's browser.
+type AtBrowser struct {
+	TaskID   uuid.UUID
+	Question string
+	Since    time.Time
+}
+
+// WaitingAtBrowser returns the agent's task that has waited longest for a
+// person at its browser, or ErrNotFound.
+func (s *Store) WaitingAtBrowser(ctx context.Context, agentID uuid.UUID) (AtBrowser, error) {
+	var w AtBrowser
+	err := s.pool.QueryRow(ctx, `SELECT t.id, trim(regexp_replace(coalesce(tr.note, ''), '^blocked:', '')), tr.created_at
+		FROM backlog_tasks t
+		JOIN LATERAL (SELECT note, created_at FROM task_transitions
+		               WHERE task_id = t.id AND to_state = 'blocked' ORDER BY id DESC LIMIT 1) tr ON true
+		WHERE t.state = 'blocked' AND t.correlation_key = $2 AND t.agent_id = $1 AND t.archived_at IS NULL
+		ORDER BY tr.created_at LIMIT 1`, agentID, BrowserKey).Scan(&w.TaskID, &w.Question, &w.Since)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return w, ErrNotFound
+	}
+	return w, err
+}
+
+// BlockedOn lists the agent's tasks parked under a correlation key, the
+// longest waiting first.
+func (s *Store) BlockedOn(ctx context.Context, agentID uuid.UUID, key string) ([]uuid.UUID, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id FROM backlog_tasks
+		WHERE agent_id = $1 AND state = 'blocked' AND correlation_key = $2 AND archived_at IS NULL
+		ORDER BY updated_at`, agentID, key)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+}
+
+// Waiting is a parked task and what it waits for.
+type Waiting struct {
+	ID  uuid.UUID
+	Key string
+}
+
+// BlockedOnPrefix lists the agent's tasks parked under a key that begins with
+// prefix, the longest waiting first.
+func (s *Store) BlockedOnPrefix(ctx context.Context, agentID uuid.UUID, prefix string) ([]Waiting, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, correlation_key FROM backlog_tasks
+		WHERE agent_id = $1 AND state = 'blocked' AND starts_with(correlation_key, $2) AND archived_at IS NULL
+		ORDER BY updated_at`, agentID, prefix)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Waiting])
+}
+
 // Block parks the task: correlation key + runtime session for --resume (spec/12, spec/13).
 //
 // This clears daemon_retries: the run got far enough to ask a question, so
 // whatever connection losses came before it were not a series.
-func (s *Store) Block(ctx context.Context, id uuid.UUID, correlationKey, sessionID, question string) (Task, error) {
+//
+// The suggestions are the short answers offered beside the question (#903);
+// they belong to this question, so parking again without any clears them.
+func (s *Store) Block(ctx context.Context, id uuid.UUID, correlationKey, sessionID, question string, suggestions ...string) (Task, error) {
+	if suggestions == nil {
+		suggestions = []string{}
+	}
 	return s.transition(ctx, id, StateBlocked, "blocked: "+question,
-		"correlation_key=$3, runtime_session_id=$4, resume_input=NULL, daemon_retries=0", correlationKey, sessionID)
+		"correlation_key=$3, runtime_session_id=$4, resume_input=NULL, daemon_retries=0, question_suggestions=$5", correlationKey, sessionID, suggestions)
 }
 
 // Complete finishes the task (done) or fails it (failed).
@@ -761,7 +888,7 @@ func (s *Store) RequeueOrphaned(ctx context.Context) (int64, error) {
 // fail again on its first hiccup.
 func (s *Store) Retry(ctx context.Context, id uuid.UUID, note string) (Task, error) {
 	t, err := s.transition(ctx, id, StateOpen, note,
-		"result=NULL, error=NULL, correlation_key=NULL, archived_at=NULL, daemon_retries=0")
+		"result=NULL, error=NULL, correlation_key=NULL, archived_at=NULL, daemon_retries=0, not_before=NULL")
 	if err != nil {
 		return t, err
 	}
@@ -845,6 +972,27 @@ func (s *Store) ArchiveTerminal(ctx context.Context, agentID uuid.UUID) (int64, 
 	// Archiving may have emptied agent columns — clear them out.
 	_, _ = cleanupEmptyAgentStages(ctx, s.pool, agentID)
 	return tag.RowsAffected(), nil
+}
+
+// PutOff moves the moment before which an open task is not started; nil is
+// now, and wakes the agent.
+func (s *Store) PutOff(ctx context.Context, id uuid.UUID, until *time.Time, author, note string) (Task, error) {
+	t, err := scanTask(s.pool.QueryRow(ctx, `UPDATE backlog_tasks SET not_before=$2, updated_at=now()
+		WHERE id=$1 AND state='open' RETURNING `+taskCols, id, until))
+	if errors.Is(err, ErrNotFound) {
+		if t, err = s.Get(ctx, id); err != nil {
+			return t, err
+		}
+		return t, fmt.Errorf("%w: only an open task can be put off (state %s)", ErrInvalidTransition, t.State)
+	}
+	if err != nil {
+		return t, err
+	}
+	if _, err := s.AddNote(ctx, id, author, note); err != nil {
+		return t, err
+	}
+	s.notify(ctx, t.AgentID)
+	return t, nil
 }
 
 func (s *Store) Cancel(ctx context.Context, id uuid.UUID, note string) (Task, error) {
@@ -981,6 +1129,34 @@ func (s *Store) Answer(ctx context.Context, id uuid.UUID, who, resumeInput strin
 	return t, nil
 }
 
+// Spoke notes that a person is about to say something in a task. Somebody other
+// than the one it is for can steer it from here on, so it no longer reaches
+// that person's accounts (#985). The person themselves lifts what a task the
+// agent began by itself may not do (#986). Called before the words are written.
+func (s *Store) Spoke(ctx context.Context, id uuid.UUID, by *uuid.UUID) error {
+	_, err := s.pool.Exec(ctx, `UPDATE backlog_tasks
+		SET others_spoke = others_spoke OR requested_by IS DISTINCT FROM $2,
+		    self_started = self_started AND requested_by IS DISTINCT FROM $2
+		WHERE id=$1 AND requested_by IS NOT NULL
+		  AND (self_started OR (requested_by IS DISTINCT FROM $2 AND NOT others_spoke))`, id, by)
+	return err
+}
+
+// CreateSelfStarted creates a task the agent begins by itself for a person
+// (#986), reporting into their conversation.
+func (s *Store) CreateSelfStarted(ctx context.Context, orgID, agentID, by, conversationID uuid.UUID, title, body, origin string) (Task, error) {
+	row := s.pool.QueryRow(ctx, `INSERT INTO backlog_tasks (id, org_id, agent_id, title, body, origin, priority, stage_id, conversation_id, requested_by, self_started)
+		VALUES ($1,$2,$3,$4,$5,$6,5,
+			(SELECT id FROM agent_stages WHERE agent_id=$3 ORDER BY position, created_at LIMIT 1), $7, $8, TRUE)
+		RETURNING `+taskCols, uuid.New(), orgID, agentID, title, body, origin, conversationID, by)
+	t, err := scanTask(row)
+	if err != nil {
+		return t, err
+	}
+	s.notify(ctx, agentID)
+	return t, nil
+}
+
 // InOrg answers whether a task belongs to this organization. The answer is
 // deliberately a boolean and not a task: the caller (the taskScoped middleware)
 // only wants to check the boundary, not the data.
@@ -1022,7 +1198,7 @@ func (s *Store) Transitions(ctx context.Context, taskID uuid.UUID) ([]Transition
 func (s *Store) HasOpen(ctx context.Context, agentID uuid.UUID) (bool, error) {
 	var n int
 	err := s.pool.QueryRow(ctx,
-		"SELECT COUNT(*) FROM backlog_tasks WHERE agent_id=$1 AND state='open'", agentID).Scan(&n)
+		"SELECT COUNT(*) FROM backlog_tasks WHERE agent_id=$1 AND state='open' AND "+due, agentID).Scan(&n)
 	return n > 0, err
 }
 

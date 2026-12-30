@@ -6,6 +6,7 @@ import { VoiceSteps } from "./voices/VoiceFlow";
 import { MoreMenu, VoiceMeta, canEditVoices } from "./voices/VoiceHead";
 import { UsedBy } from "./voices/Slots";
 import { flowSteps, nextAction, voiceStep, type Purpose, type StepKey } from "./voices/flow";
+import { Refused } from "../components/Refused";
 
 /* A voice's own page (#466): the head that says where it stands, then the flow
    at full width, and beside the flow what people changed and what an agent
@@ -70,7 +71,7 @@ export default function VoicePage({ me }: { me: Principal }) {
 
       <header className="vp-head">
         <div className="vp-title">
-          <h1 className="text-[22px]">{v.name}</h1>
+          <h1 className="page-title">{v.name}</h1>
           {v.language && <span className="pill mut">{v.language}</span>}
           <div className="vc-actions">
             {showAction && (
@@ -83,6 +84,7 @@ export default function VoicePage({ me }: { me: Principal }) {
             )}
           </div>
         </div>
+        <Refused of={remove} />
         <VoiceMeta voice={v} />
         {/* Who names it for what (#471): the meta line says which agents
             carry it, this says for which occasion and who else does. */}
@@ -187,6 +189,7 @@ function Corrections({ id, editable }: { id: string; editable: boolean }) {
                   </button>
                 )}
               </div>
+              <Refused of={drop} at={(cid) => cid === c.id} />
               <div className="vp-pair">
                 <div>
                   <div className="muted text-xs mb-1">{t("voices.before")}</div>

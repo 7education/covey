@@ -38,6 +38,15 @@ type Allowlist struct {
 	exact    map[string]bool
 	suffixes []string
 	roots    []string
+	// publicOnly: see PublicOnly. base is what the operator allowed for every
+	// sandbox (the control plane itself, above all), and exempt from it.
+	publicOnly bool
+	base       *Allowlist
+}
+
+// mustBePublic: a connection to host has to end on the public internet.
+func (a *Allowlist) mustBePublic(host string) bool {
+	return a.publicOnly && (a.base == nil || !a.base.Allows(host))
 }
 
 func NewAllowlist(patterns []string) *Allowlist {
@@ -49,6 +58,10 @@ func NewAllowlist(patterns []string) *Allowlist {
 		}
 		if h, _, err := net.SplitHostPort(p); err == nil {
 			p = h
+		}
+		if p == PublicOnly {
+			a.publicOnly = true
+			continue
 		}
 		if p == MatchAll {
 			a.all = true
@@ -125,7 +138,25 @@ var upstreamTransport = func() *http.Transport {
 	return t
 }()
 
-const refusedMessage = "egress denied (destination address refused: loopback, link-local or multicast)"
+// The same two for an agent that may only reach the internet.
+var publicDialer = &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second, Control: netguard.ControlPublic}
+
+var publicTransport = func() *http.Transport {
+	t := upstreamTransport.Clone()
+	t.DialContext = publicDialer.DialContext
+	return t
+}()
+
+// way is the dialer and transport for one agent's connection to host. A
+// restricted proxy (NewRestricted) is narrower than either and keeps its own.
+func (p *Proxy) way(allow *Allowlist, host string) (*net.Dialer, *http.Transport) {
+	if p.transport == upstreamTransport && allow.mustBePublic(host) {
+		return publicDialer, publicTransport
+	}
+	return p.dialer, p.transport
+}
+
+const refusedMessage = "egress denied (destination address refused: loopback, link-local or multicast, or an internal network that this agent may not reach)"
 
 // Proxy is an HTTP/HTTPS forward proxy with a per-agent allowlist.
 type Proxy struct {
@@ -262,11 +293,14 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 	p.handleHTTP(w, r)
 }
 
-func (p *Proxy) connectTarget(host string) (*net.Dialer, string) {
-	if p.controlAuthority != "" && strings.EqualFold(host, p.controlAuthority) {
+// A public-only workspace may use the loopback gateway only when the
+// operator also listed the control host in the sandbox defaults.
+func (p *Proxy) connectTarget(allow *Allowlist, host string) (*net.Dialer, string) {
+	if p.controlAuthority != "" && strings.EqualFold(host, p.controlAuthority) && !allow.mustBePublic(host) {
 		return &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}, "127.0.0.1:8443"
 	}
-	return p.dialer, host
+	dialer, _ := p.way(allow, host)
+	return dialer, host
 }
 
 func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
@@ -282,7 +316,7 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "egress denied (not on allowlist)", http.StatusForbidden)
 		return
 	}
-	dialer, target := p.connectTarget(host)
+	dialer, target := p.connectTarget(allow, host)
 	dstConn, err := dialer.DialContext(r.Context(), "tcp", target)
 	if err != nil {
 		p.resolve.Log(agent, host, "CONNECT", false)
@@ -330,7 +364,8 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	outReq := r.Clone(r.Context())
 	outReq.RequestURI = ""
 	stripHopByHop(outReq.Header)
-	resp, err := p.transport.RoundTrip(outReq)
+	_, transport := p.way(allow, r.URL.Host)
+	resp, err := transport.RoundTrip(outReq)
 	if errors.Is(err, netguard.ErrRefused) {
 		p.resolve.Log(agent, r.URL.Host, r.Method, false)
 		http.Error(w, p.refusedMessage(), http.StatusForbidden)

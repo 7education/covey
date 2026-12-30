@@ -1,7 +1,7 @@
 ---
 slug: teams-app
 title: Microsoft Teams (organisation bot)
-description: One Teams bot for your whole organisation, set up in covey's interface — every agent with access can be written to and post in channels, and can work with the writer's own Teams access. No Azure registration per agent, no server configuration.
+description: "One Teams bot for the whole organisation, set up in covey's interface: agents can be written to and post in channels, with no Azure registration per agent."
 ---
 
 A runbook for the connector `teamsapp`. It is the second way into Teams beside
@@ -31,7 +31,7 @@ organisation's Teams bot".
 
 ## 2. In covey: enter the bot
 
-**Target systems → Microsoft Teams → Set up bot** (org admin): name, app ID,
+**Connections → Microsoft Teams → Set up bot** (org admin): name, app ID,
 tenant ID, client secret. *Check and save* asks Microsoft whether the three
 belong together; a typo fails here, with Microsoft's reason. The secret is
 stored sealed and never shown again. It takes effect at once.

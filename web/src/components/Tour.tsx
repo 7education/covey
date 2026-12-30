@@ -27,13 +27,16 @@ export type TourSchritt = {
   ziel?: string;
 };
 
+/** Sent to the window to start the tour once more (from the help). */
+export const TOUR_AGAIN = "covey:tour";
+
 export const TEAM_TOUR: TourSchritt[] = [
   { id: "willkommen" },
-  { id: "buero", ziel: "office" },
+  { id: "live", ziel: "live" },
   { id: "team", ziel: "team" },
   { id: "gespraech", ziel: "eingabe" },
   { id: "entscheiden", ziel: "entscheiden" },
-  { id: "notizen", ziel: "notes" },
+  { id: "wissen", ziel: "knowledge" },
   { id: "suche", ziel: "search" },
   { id: "person", ziel: "person" },
 ];

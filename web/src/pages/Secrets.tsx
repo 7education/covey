@@ -14,6 +14,7 @@ import {
   type SecretPreview,
 } from "../api";
 import { secretKeyProps, secretValueProps } from "../noAutofill";
+import { Refused } from "../components/Refused";
 
 const canEdit = (role: string) => role === "org_admin" || role === "security";
 
@@ -32,6 +33,7 @@ export default function Secrets({ me }: { me: Principal }) {
   const [check, setCheck] = useState<({ key: string } & SecretCheck) | null>(null);
 
   const save = useMutation({
+    onMutate: () => setCheck(null),
     mutationFn: () =>
       put<{ ok: boolean; check: SecretCheck }>(`/secrets/${encodeURIComponent(key)}`, { value, sensitive }),
     onSuccess: (res) => {
@@ -46,7 +48,7 @@ export default function Secrets({ me }: { me: Principal }) {
   if (keys.isError) {
     return (
       <div>
-        <h1 className="text-[22px] mb-3">{t("secrets.title")}</h1>
+        <h1 className="page-title mb-3">{t("secrets.title")}</h1>
         <p className="muted">{t("secrets.noAccess", { role: me.Role })}</p>
       </div>
     );
@@ -55,7 +57,7 @@ export default function Secrets({ me }: { me: Principal }) {
   return (
     <div>
       <div className="flex items-baseline gap-3 mb-2">
-        <h1 className="text-[22px]">{t("secrets.title")}</h1>
+        <h1 className="page-title">{t("secrets.title")}</h1>
         <span className="muted">{t("secrets.subtitle")}</span>
       </div>
       <p className="muted text-xs mb-4" style={{ maxWidth: 640 }}>
@@ -95,6 +97,7 @@ export default function Secrets({ me }: { me: Principal }) {
               {!check.checked && t("secrets.savedOk", { key: check.key })}
             </p>
           )}
+          <Refused of={save} className="text-xs w-full" />
         </form>
       )}
 
@@ -148,6 +151,7 @@ function SecretCard({ secret, agents, canEdit }: { secret: SecretPreview; agents
           </>
         )}
       </div>
+      <Refused<unknown> of={[protect, remove]} />
       <SecretLifetimeLine life={secret} path={`/secrets/${encodeURIComponent(secret.key)}`} canEdit={canEdit} />
       <Assignments secret={secret} agents={agents} />
       <Pool secret={secret} canEdit={canEdit} />
@@ -247,6 +251,7 @@ export function SecretLifetimeLine({
           )}
         </span>
       )}
+      {editing && <Refused of={setExpiry} className="text-xs w-full" />}
     </div>
   );
 }
@@ -310,6 +315,7 @@ function Pool({ secret, canEdit }: { secret: SecretPreview; canEdit: boolean }) 
               )}
             </div>
           ))}
+          <Refused of={remove} />
           <p className="muted mt-2 mb-0">{t("secrets.pool.capacityHint")}</p>
 
           {canEdit &&
@@ -338,6 +344,7 @@ function Pool({ secret, canEdit }: { secret: SecretPreview; canEdit: boolean }) 
                 <button type="button" className="btn sm" onClick={() => setAdding(false)}>
                   {t("secrets.pool.cancel")}
                 </button>
+                <Refused of={add} className="text-xs w-full" />
               </form>
             ) : (
               <button className="btn sm mt-2" onClick={() => setAdding(true)}>

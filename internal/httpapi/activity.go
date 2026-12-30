@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"covey/internal/activity"
+	"covey/internal/backlog"
 	"covey/internal/llm"
 	"covey/internal/notes"
 )
@@ -52,18 +52,11 @@ func zoneOf(r *http.Request) (*time.Location, string, error) {
 // parseZone reads a zone as a review records it: "tz:<name>" or
 // "offset:<minutes>".
 func parseZone(z string) (*time.Location, string, error) {
-	if name, ok := strings.CutPrefix(z, "tz:"); ok {
-		loc, err := time.LoadLocation(name)
-		return loc, z, err
+	if !strings.HasPrefix(z, "tz:") && !strings.HasPrefix(z, "offset:") {
+		z = "tz:UTC"
 	}
-	if o, ok := strings.CutPrefix(z, "offset:"); ok {
-		m, err := strconv.Atoi(o)
-		if err != nil || m < -14*60 || m > 14*60 {
-			return nil, "", errors.New("offset must be minutes between -840 and 840")
-		}
-		return time.FixedZone("", m*60), z, nil
-	}
-	return time.UTC, "tz:UTC", nil
+	loc, err := backlog.ParseZone(z)
+	return loc, z, err
 }
 
 // dayRange reads ?day=YYYY-MM-DD in the person's zone: the person's
@@ -213,7 +206,7 @@ func (s *Server) handleActivityReview(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "no activity recorded for that day")
 		return
 	}
-	provider, err := llm.Resolve(r.Context(), s.Secrets, s.Runtimes, p.OrgID)
+	provider, err := s.resolveOrgLLM(r.Context(), p.OrgID)
 	if errors.Is(err, llm.ErrNoCredential) {
 		writeErr(w, http.StatusConflict, "the review needs a control-plane credential for this organisation")
 		return
@@ -311,7 +304,7 @@ func (s *Server) refreshReview(ctx context.Context, humanID uuid.UUID, ref notes
 	if len(sessions) == 0 || !last.After(ref.Through) {
 		return nil
 	}
-	provider, err := llm.Resolve(ctx, s.Secrets, s.Runtimes, ref.OrgID)
+	provider, err := s.resolveOrgLLM(ctx, ref.OrgID)
 	if err != nil {
 		return err
 	}
@@ -379,7 +372,7 @@ func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "no activity recorded in the last 14 days")
 		return
 	}
-	provider, err := llm.Resolve(r.Context(), s.Secrets, s.Runtimes, p.OrgID)
+	provider, err := s.resolveOrgLLM(r.Context(), p.OrgID)
 	if errors.Is(err, llm.ErrNoCredential) {
 		writeErr(w, http.StatusConflict, "suggestions need a control-plane credential for this organisation")
 		return

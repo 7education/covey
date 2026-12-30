@@ -1,3 +1,4 @@
+import { useConfigClosed } from "../components/ConfigSource";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
@@ -16,6 +17,7 @@ import {
 } from "../api";
 import { ConfirmDialog } from "../components/Modal";
 import { fmtBytes, fmtDelta } from "../format";
+import { Refused } from "../components/Refused";
 
 /* The workplaces — the same view that exists for target systems, for the
    other thing an organisation attaches: the image in which an agent
@@ -210,7 +212,7 @@ export default function Workplaces({ me, embedded = false }: { me: Principal; em
     <div>
       {!embedded && (
         <div className="flex items-baseline gap-3 mb-2">
-          <h1 className="text-[22px]">{t("workplaces.title")}</h1>
+          <h1 className="page-title">{t("workplaces.title")}</h1>
           <span className="muted">{t("workplaces.subtitle")}</span>
         </div>
       )}
@@ -245,6 +247,7 @@ function Dienstimages() {
   const qc = useQueryClient();
   const [pattern, setPattern] = useState("");
   const [notiz, setNotiz] = useState("");
+  const closed = useConfigClosed();
 
   const liste = useQuery({
     queryKey: ["service-images"],
@@ -281,14 +284,15 @@ function Dienstimages() {
             type="button"
             className="ghost text-xs"
             style={{ marginLeft: "auto" }}
-            disabled={entfernen.isPending}
+            disabled={closed || entfernen.isPending}
             onClick={() => entfernen.mutate(p.id)}
           >
             {t("workplaces.serviceImagesRemove")}
           </button>
         </div>
       ))}
-      <div className="flex gap-2 items-center mt-3">
+      <Refused of={entfernen} />
+      {!closed && <div className="flex flex-wrap gap-2 items-center mt-3">
         <input
           className="mono"
           style={{ width: 220 }}
@@ -305,12 +309,13 @@ function Dienstimages() {
         />
         <button
           type="button"
+          className="btn"
           disabled={!pattern.trim() || hinzufuegen.isPending}
           onClick={() => hinzufuegen.mutate()}
         >
           {t("workplaces.serviceImagesAdd")}
         </button>
-      </div>
+      </div>}
       {hinzufuegen.isError && (
         <p className="danger-text text-xs mt-2">
           {String((hinzufuegen.error as Error)?.message ?? "")}

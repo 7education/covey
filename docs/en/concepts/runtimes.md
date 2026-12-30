@@ -1,10 +1,10 @@
 ---
 slug: runtimes
 title: Runtimes and engines
-description: 'The engines covey ships, from Claude Code and Codex to SevenCode and educa AI: what each needs, how an agent is put on one and what each cannot do yet.'
+description: 'The engines covey ships, from Claude Code and Codex to SevenCode and Seven AI: what each needs, how an agent is put on one and what each cannot do yet.'
 faq:
   - q: Which runtimes does covey ship?
-    a: 'Five engines are registered in the daemon: Claude Code (claude -p), Codex (codex exec), SevenCode (sevencode -p), educa AI (the Claude Code harness against an educa AI endpoint) and a mock for tests and demos. Claude Code is the one the sandbox images carry and the one the platform is measured against; Codex is declared but its run is not yet verified.'
+    a: 'Five engines are registered in the daemon: Claude Code (claude -p), Codex (codex exec), SevenCode (sevencode -p), Seven AI (the Claude Code harness against a Seven AI endpoint) and a mock for tests and demos. Claude Code is the one the sandbox images carry and the one the platform is measured against; Codex is declared but its run is not yet verified.'
   - q: Where do I choose the engine of an agent?
     a: 'On the agent page, tab Settings, field Engine — it takes effect at the next task dispatch. The same field is PATCH /api/v1/agents/{id}/runtime. Model and reasoning effort sit beside it; the engine decides which values exist.'
   - q: What is the difference between an engine and a seat?
@@ -15,14 +15,14 @@ faq:
 
 The **runtime** drives the model loop — it sits between the model and the tool call and decides the next step. covey does not do that itself; it starts a runtime inside the sandbox and speaks to it through a thin adapter in the daemon (`coveyd`). The interface calls such an adapter an **engine**. Every engine is a plugin that registers itself in the daemon, with its setup instructions, the credentials it can run on and what it can and cannot do; the control plane reads the same registry, so there is no second list to keep in step.
 
-**Infrastructure → Engines** shows the engines this build registers, and the ⓘ beside each one opens its setup instructions step by step.
+**Workplaces → Engines** shows the engines this build registers, and the ⓘ beside each one opens its setup instructions step by step.
 
 ## Engine, seat, agent
 
 Three things, and they are kept apart on purpose:
 
 - The **engine** is code — the adapter for one CLI (`claude-code`, `codex`, `sevencode`, `educa-ai`, `mock`).
-- A **seat** is configuration — an engine plus the credentials that pay for it, and optionally a model. Seats are listed under **Infrastructure → Engines → Seats**.
+- A **seat** is configuration — an engine plus the credentials that pay for it, and optionally a model. Seats are listed under **Workplaces → Engines → Seats**.
 - The **agent** carries the name of its engine and, separately, the seat it works on.
 
 For the simple case there is nothing to configure: store a credential under **Secrets** under the name the engine declares (the table below), create an agent, and the seat appears by itself. The seat matters from the second credential on. Several credentials under one seat are used in a fixed order — a subscription is filled before anything metered is touched, an agent keeps its credential while that one is healthy (the engine caches its prompt per credential), and among equal credentials the least loaded wins. Each credential can carry a limit in a rolling window (dollars for an API key, tokens for a subscription) and can be paused by hand.
@@ -93,11 +93,11 @@ Details and the open points: [`spec/19-codex-adapter.md`](../../../spec/19-codex
 
 ## SevenCode
 
-`sevencode` runs the SevenCode coding-agent CLI headless (`sevencode --json -p …`) against an educa AI endpoint — a second agent loop in front of the same gateway `educa-ai` reaches through Claude Code.
+`sevencode` runs the SevenCode coding-agent CLI headless (`sevencode --json -p …`) against a Seven AI endpoint — a second agent loop in front of the same gateway `educa-ai` reaches through Claude Code.
 
 - **The 1.0 line, not the npm package.** Two programs answer to the name. The npm package `sevencode` (`0.0.x`) is a different CLI with a different surface; the adapter drives the 1.0 line. `sevencode --version` says which one is installed.
 - **Where the CLI comes from:** the project's engine catalogue, as one Node bundle (Node 22.13 or newer, which the sandbox images carry). The download sits behind a login, and the agent's SevenCode key opens it: the same `sevencode_api_token` its runs use, so one key does both. A secret named `COVEY_SEVENCODE_DOWNLOAD_TOKEN` (the agent's own or one assigned to it) still works when the agent has no `sevencode_api_token`, and so does a variable of that name on the runner host. Assigning the engine to an agent that has no such secret warns about it. The entry follows its publisher: a runner installs the release SevenCode currently announces, checked against the digest announced with it, so a new SevenCode release reaches agents at their next sandbox start without a covey release. Alternatively, point `COVEY_SEVENCODE_BIN` at an install.
-- **Credentials:** an API token for the educa AI instance as `sevencode_api_token`; it reaches the run as `SEVENCODE_API_KEY`. The endpoint is `SEVENCODE_API_BASE`, set by the catalogue entry (`https://sevenai.de/sevencode`; up to 1.0.27 `https://sevencode.app`, which now only redirects) or by the host; covey does not invent one. The endpoint has to be reachable from the sandbox through the agent's egress allowlist, which means `sevenai.de`.
+- **Credentials:** an API token for the Seven AI instance as `sevencode_api_token`; it reaches the run as `SEVENCODE_API_KEY`. The endpoint is `SEVENCODE_API_BASE`, set by the catalogue entry (`https://sevenai.de/sevencode`; up to 1.0.27 `https://sevencode.app`, which now only redirects) or by the host; covey does not invent one. The endpoint has to be reachable from the sandbox through the agent's egress allowlist, which means `sevenai.de`.
 - **Resume:** yes. The session is read from where the CLI keeps it in the agent home (`SEVENCODE_HOME` points there), and a resumed run whose session is not there is refused before the CLI starts.
 - **What it does not have:** a system-prompt flag (the compiled configuration goes in front of the task in the same message), a turn limit, a tool scope, an effort control, a model list. The run starts in the CLI's `--auto` mode; what the agent may reach outside the sandbox is decided by the broker, the egress point and the guard rails, not by the CLI.
 - **Cost in tokens.** The CLI reports token counts and no price, so consumption on this engine is booked in tokens.
@@ -109,12 +109,14 @@ Known limitations, open at the time of writing:
 
 Details: [`spec/25-sevencode-adapter.md`](../../../spec/25-sevencode-adapter.md).
 
-## educa AI
+## Seven AI
 
-`educa-ai` drives the same Claude Code binary against educa AI Core's Anthropic-compatible endpoint (`https://api.educaai.de`; `COVEY_EDUCA_BASE_URL` in the sandbox environment points at an instance of your own). Because the harness is Claude Code, resume and skills work as they do there.
+`educa-ai` drives the same Claude Code binary against Seven AI Core's Anthropic-compatible endpoint (`https://api.educaai.de`). Because the harness is Claude Code, resume and skills work as they do there.
+
+An instance of your own is set on the seat: under **Workplaces → Engines**, open **Endpoint** on its card and enter the address and the model ids served there; the first is the default. The seat's token goes to that address only, and its host has to be allowed under **Internet access**. The variable `COVEY_EDUCA_BASE_URL` cannot be entered under **Environment**; set in the sandbox's environment by whoever runs the installation, it is the fallback for seats without an endpoint.
 
 - **Credentials:** one bearer token from the instance, stored by what the contract is — `educa_api_token` (billed per token) or `educa_seat_token` (a flat-rate seat). Both reach the run as `ANTHROPIC_AUTH_TOKEN`.
-- **Models:** a fixed list of the ids that solved a real multi-step task through the harness — `gemma-4-26B-A4B-it` (the default), `gpt-oss-120b`, `gemma-4-E4B-it`. Other ids the instance lists are refused where they are entered.
+- **Models:** a fixed list of the ids that solved a real multi-step task through the harness — `gemma-4-26B-A4B-it` (the default), `gpt-oss-120b`, `gemma-4-E4B-it`. Other ids the instance lists are refused where they are entered. A seat with an endpoint of its own takes the ids named there instead.
 - **Effort:** `low` to `xhigh`; Claude Code's `max` is not offered.
 - **Egress:** allow the endpoint (`api.educaai.de`, or your own host) in the agent's egress allowlist, or the sandbox reaches no model.
 
