@@ -116,3 +116,32 @@ func TestGroupValuesAreOpaque(t *testing.T) {
 		}
 	}
 }
+
+func TestIndividualAdminPolicy(t *testing.T) {
+	parse := func(entries string) (*LoginPolicy, error) {
+		return ParseLoginPolicy(strings.TrimSuffix(samplePolicy, "}") + `,"system_admin_identities":[` + entries + "]}")
+	}
+	const good = `{"subject":"op-1","email":"operator@example.org"}`
+	for _, bad := range []string{
+		`{}`, `{"subject":"*","email":"u@example.org"}`, `{"subject":"x","email":"support@example.org"}`,
+		`{"subject":"x","email":"u@other.example"}`, `{"subject":"x","email":"*@example.org"}`,
+		good + "," + good, good + `,{"subject":"op-2","email":"operator@example.org"}`,
+		good + `,{"subject":"op-1","email":"someone@example.org"}`,
+	} {
+		if _, err := parse(bad); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+	p, err := parse(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	yes := true
+	c := claims{Email: "operator@example.org", EmailVerified: &yes, Groups: json.RawMessage(`["/read"]`)}
+	if _, err := p.loginRole(c, false); err == nil {
+		t.Fatal("optional SSO accepted")
+	}
+	if _, err := p.loginRole(c, true); err != nil {
+		t.Fatal(err)
+	}
+}

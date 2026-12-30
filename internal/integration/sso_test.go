@@ -422,7 +422,8 @@ func TestOrgSSOFailureIsVisible(t *testing.T) {
 	}
 }
 
-func TestManagedSSOSeat(t *testing.T) {
+func managedSSO(t *testing.T) (*stack, *fakeIdP, *apiClient) {
+	t.Helper()
 	s := newStack(t)
 	idp := newFakeIdP(t)
 	key, _ := sealbox.GenerateMasterKey()
@@ -448,6 +449,11 @@ func TestManagedSSOSeat(t *testing.T) {
 	if err := s.srv.CheckSignIn(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	return s, idp, admin
+}
+
+func TestManagedSSOSeat(t *testing.T) {
+	s, idp, admin := managedSSO(t)
 	admin.expect(http.MethodGet, "/api/v1/auth/me", nil, http.StatusUnauthorized)
 	state := admin.expect(http.MethodGet, "/api/v1/public/signup-state", nil, http.StatusOK)
 	if state["mode"] != "off" || state["sso_only"] != true {
@@ -488,4 +494,66 @@ func TestManagedSSOSeat(t *testing.T) {
 		t.Fatal("expected closed failure on IdP outage", end)
 	}
 	admin.expect(http.MethodPost, "/api/v1/auth/login", nil, http.StatusConflict)
+}
+
+func TestIndividualSSOSystemAdmin(t *testing.T) {
+	s, idp, _ := managedSSO(t)
+	policy := s.srv.SSO.LoginPolicy
+	grant := sso.SystemAdminIdentity{Subject: "operator-sub", Email: "operator@test.local"}
+	signIn := func(sub, email, group string, verified, allow bool) *apiClient {
+		t.Helper()
+		c, end := idp.signIn(t, s, "", map[string]any{"sub": sub, "email": email, "email_verified": verified, "groups": []string{group}})
+		if (ssoError(end) == "") != allow {
+			t.Fatal("unexpected sign-in result", sub, group, ssoError(end))
+		}
+		return c
+	}
+	const me = "/api/v1/auth/me"
+	const list = "/api/v1/platform/accounts"
+	old := signIn(grant.Subject, grant.Email, "/members", true, true)
+	policy.SystemAdmins = []sso.SystemAdminIdentity{grant}
+	old.expect(http.MethodGet, list, nil, http.StatusNotFound)
+	signIn("reassigned", grant.Email, "/members", true, false)
+	signIn(grant.Subject, "other@test.local", "/members", true, false)
+	signIn(grant.Subject, grant.Email, "/members", false, false)
+	signIn(grant.Subject, grant.Email, "/unrelated", true, false)
+	peer := signIn("peer", "peer@test.local", "/members", true, true)
+	peer.expect(http.MethodGet, list, nil, http.StatusNotFound)
+	owner := signIn("owner", "owner@test.local", "/owners", true, true)
+	owner.expect(http.MethodGet, list, nil, http.StatusNotFound)
+	op := signIn(grant.Subject, grant.Email, "/members", true, true)
+	got := op.expect(http.MethodGet, me, nil, http.StatusOK)
+	if got["PlatformRole"] != "system_admin" || got["Role"] != "auditor" {
+		t.Fatal(got)
+	}
+	op.expectList(http.MethodGet, list, nil, http.StatusOK)
+	// Even under activity, the operator cookie must not be extended to
+	// the standard sliding lifetime.
+	var capped bool
+	err := s.pool.QueryRow(context.Background(), `SELECT expires_at <= created_at + interval '1 hour 1 second'
+  FROM http_sessions WHERE account_id=$1 ORDER BY created_at DESC LIMIT 1`, got["AccountID"]).Scan(&capped)
+	if err != nil || !capped {
+		t.Fatal("operator lifetime", err)
+	}
+	old.expect(http.MethodGet, list, nil, http.StatusNotFound)
+	token, _ := createKey(t, op, "seat-only", 1)
+	resp := bearer(t, s, token, http.MethodGet, list, nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatal("privileged API key", resp.StatusCode)
+	}
+	private := httptest.NewServer(httpapi.RecoveryHandler(s.http.Config.Handler))
+	defer private.Close()
+	op.base = private.URL
+	op.expect(http.MethodGet, me, nil, http.StatusUnauthorized)
+	op.base = s.http.URL
+	op.expect(http.MethodGet, me, nil, http.StatusOK)
+	policy.SystemAdmins = nil
+	op.expect(http.MethodGet, me, nil, http.StatusUnauthorized)
+	policy.SystemAdmins = []sso.SystemAdminIdentity{grant}
+	op = signIn(grant.Subject, grant.Email, "/members", true, true)
+	if _, err := s.pool.Exec(context.Background(), "DELETE FROM account_identities WHERE subject=$1", grant.Subject); err != nil {
+		t.Fatal(err)
+	}
+	op.expect(http.MethodGet, me, nil, http.StatusUnauthorized)
 }

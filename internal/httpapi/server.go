@@ -1385,11 +1385,20 @@ func (s *Server) auth(next http.HandlerFunc) http.Handler {
 			writeErr(w, http.StatusForbidden, "this workspace is somebody else's: you may read it, not change it")
 			return
 		}
+		elevated := strings.HasPrefix(cookie.Value, adminSessionPrefix)
+		if elevated {
+			if !s.validAdminSession(r, p, cookie.Value) {
+				writeErr(w, http.StatusUnauthorized, "session expired")
+				return
+			}
+			p.PlatformRole = accounts.RoleSystemAdmin
+		}
 		// Sliding session: whoever is working here keeps their session. The
 		// renewal only happens in the second half of the lifetime — otherwise
 		// every request would write to the database, and an interface that
 		// polls does a few of those per minute.
-		if time.Until(expires) < s.SessionTTL/2 {
+		// An operator must periodically authenticate again, even while active.
+		if !elevated && time.Until(expires) < s.SessionTTL/2 {
 			if err := s.sessions().Renew(r.Context(), hashToken(cookie.Value), time.Now().Add(s.SessionTTL)); err == nil {
 				// The cookie carries the same lifetime: a session extended only
 				// in the database would still be dropped by the browser.
